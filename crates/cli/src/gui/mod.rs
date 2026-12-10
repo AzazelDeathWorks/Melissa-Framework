@@ -328,7 +328,11 @@ fn create_private_launcher(home: &Path, url: &str) -> Option<LaunchFileGuard> {
             .ok()?;
         f.write_all(html.as_bytes()).ok()?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        write_owner_only_windows(&path, html.as_bytes())?;
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::write(&path, html.as_bytes()).ok()?;
     }
@@ -338,6 +342,92 @@ fn create_private_launcher(home: &Path, url: &str) -> Option<LaunchFileGuard> {
         let _ = std::fs::remove_file(cleanup);
     });
     Some(LaunchFileGuard(path))
+}
+
+#[cfg(windows)]
+fn write_owner_only_windows(path: &Path, data: &[u8]) -> Option<()> {
+    use std::io::Write;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut len);
+        if len == 0 {
+            CloseHandle(token);
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len);
+        CloseHandle(token);
+        if ok == 0 {
+            return None;
+        }
+        let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+        let mut sid_ptr = ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut sid_ptr) == 0 {
+            return None;
+        }
+        let mut n = 0usize;
+        while *sid_ptr.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid_ptr, n));
+        LocalFree(sid_ptr.cast());
+
+        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut descriptor = ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            1,
+            &mut descriptor,
+            ptr::null_mut(),
+        ) == 0
+        {
+            return None;
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let handle = CreateFileW(
+            wide_path.as_ptr(),
+            FILE_GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        );
+        LocalFree(descriptor);
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut file = std::fs::File::from_raw_handle(handle as *mut std::ffi::c_void);
+        file.write_all(data).ok()?;
+        Some(())
+    }
 }
 
 fn launch_browser(home: &Path, url: &str) -> Option<LaunchFileGuard> {
