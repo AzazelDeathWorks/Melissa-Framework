@@ -584,7 +584,7 @@ fn spawn_chat_turn(
     });
 
     let ctx_done = ctx.clone();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let outcome = melissa_model_gateway::visible_stream::observe(observer, async {
             let app = console::open_app(&home)?;
             console::chat::turn(&app, conv, &text, cancel, notice).await
@@ -617,7 +617,9 @@ fn spawn_chat_turn(
                         }
                     }
                 }
-                let can_drain = updated.pending.is_none() && updated.proposal.is_none();
+                let can_drain = !*ctx_done.shutdown.borrow()
+                    && updated.pending.is_none()
+                    && updated.proposal.is_none();
                 g.conversation = Some(updated);
                 if can_drain {
                     if let Ok(app) = console::open_app(&home) {
@@ -663,6 +665,7 @@ fn spawn_chat_turn(
         drop(g);
         ctx_done.emit("state_changed", json!({ "reason": "chat_finished" }));
     });
+    guard.active_job_handle = Some(handle);
 }
 
 async fn chat_stop(ctx: Arc<SharedGui>) -> Response {
@@ -1223,7 +1226,7 @@ fn spawn_execution(
     });
 
     let ctx_done = ctx.clone();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let outcome = melissa_model_gateway::visible_stream::observe(observer, async {
             let app = console::open_app(&home)?;
             if !settings::read(&app).unwrap_or_default().api_consent {
@@ -1249,6 +1252,7 @@ fn spawn_execution(
         poll_cancel.store(true, Ordering::Release);
         let mut g = ctx_done.state.lock().await;
         g.active_job = None;
+        let mut next_queued: Option<(PathBuf, Conversation, String)> = None;
         match outcome {
             Ok(result) => {
                 if let Ok(app) = console::open_app(&home) {
@@ -1256,13 +1260,44 @@ fn spawn_execution(
                         let _ = conv.account_native(&app);
                         let _ = conv.save(&app);
                     }
+                    let state = result["state"].as_str().unwrap_or("tamamlandı");
+                    g.push_notice("success", format!("Görev ({task_id}) bitti: {state}"));
+                    let shutting_down = *ctx_done.shutdown.borrow();
+                    if !shutting_down
+                        && settings::read(&app).unwrap_or_default().api_consent
+                        && g.conversation.as_ref().is_some_and(|c| {
+                            c.id == session_id && c.pending.is_none() && c.proposal.is_none()
+                        })
+                    {
+                        if let Ok(mut prefs) = settings::read(&app) {
+                            if let Some(q) = prefs.queues.get_mut(&session_id) {
+                                if !q.is_empty() {
+                                    let next_text = q.remove(0);
+                                    if q.is_empty() {
+                                        prefs.queues.remove(&session_id);
+                                    }
+                                    let _ = settings::write(&app, &prefs);
+                                    if let Some(c) = g.conversation.as_mut() {
+                                        let plan = c.plan;
+                                        if let Ok(prep) = c.prepare_turn(&app, plan) {
+                                            next_queued = Some((home.clone(), prep, next_text));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let state = result["state"].as_str().unwrap_or("tamamlandı");
+                    g.push_notice("success", format!("Görev ({task_id}) bitti: {state}"));
                 }
-                let state = result["state"].as_str().unwrap_or("tamamlandı");
-                g.push_notice("success", format!("Görev ({task_id}) bitti: {state}"));
             }
             Err(e) => {
                 g.push_notice("error", format!("Görev ({task_id}) durdu: {e}"));
             }
+        }
+        if let Some((h, prep, next_text)) = next_queued {
+            spawn_chat_turn(ctx_done.clone(), &mut g, h, prep, next_text);
         }
         drop(g);
         ctx_done.emit(
@@ -1270,6 +1305,7 @@ fn spawn_execution(
             json!({ "reason": "execution_finished", "task_id": task_id }),
         );
     });
+    guard.active_job_handle = Some(handle);
 }
 
 async fn execution_cancel(ctx: Arc<SharedGui>, req: Request) -> Response {

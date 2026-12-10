@@ -53,6 +53,7 @@ pub(crate) struct GuiState {
     pub workspace: Option<PathBuf>,
     pub conversation: Option<Conversation>,
     pub active_job: Option<ActiveJob>,
+    pub active_job_handle: Option<tokio::task::JoinHandle<()>>,
     pub notices: Vec<NoticeEntry>,
     pub next_notice_id: u64,
 }
@@ -177,6 +178,7 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
             workspace,
             conversation,
             active_job: None,
+            active_job_handle: None,
             notices: Vec::new(),
             next_notice_id: 0,
         }),
@@ -229,14 +231,20 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
                 }
             }
         }
-        let guard = shared_loop.state.lock().await;
-        if let Some(job) = &guard.active_job {
-            job.cancel.store(true, Ordering::Release);
-            if let Some(task_id) = &job.task_id {
-                if let Ok(app) = console::open_app(&guard.home) {
-                    let _ = app.request_control(task_id, "pause");
+        let job_handle = {
+            let mut guard = shared_loop.state.lock().await;
+            if let Some(job) = &guard.active_job {
+                job.cancel.store(true, Ordering::Release);
+                if let Some(task_id) = &job.task_id {
+                    if let Ok(app) = console::open_app(&guard.home) {
+                        let _ = app.request_control(task_id, "pause");
+                    }
                 }
             }
+            guard.active_job_handle.take()
+        };
+        if let Some(handle) = job_handle {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), handle).await;
         }
     });
 
