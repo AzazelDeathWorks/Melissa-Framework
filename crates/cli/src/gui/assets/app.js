@@ -1651,6 +1651,7 @@
       const prev = e.target.closest(".undo-preview-btn");
       if (prev) {
         try {
+          state.undoReceiptId = prev.dataset.rid;
           state.undoPreview = await api("POST", "/api/undo/preview", { receipt_id: prev.dataset.rid });
           renderDiffTab();
         } catch (err) {
@@ -1660,12 +1661,19 @@
       }
       if (e.target.id === "btn-confirm-undo" && state.undoPreview) {
         try {
+          const reqObj =
+            (state.undoPreview.plan && state.undoPreview.plan.request) ||
+            state.undoPreview.request;
           const rid =
-            (state.undoPreview.request && state.undoPreview.request.receipts && state.undoPreview.request.receipts[0] && state.undoPreview.request.receipts[0].receipt_id) ||
+            (reqObj && reqObj.receipts && reqObj.receipts[0] && reqObj.receipts[0].receipt_id) ||
+            state.undoReceiptId ||
             "";
           await api("POST", "/api/undo/apply", {
             receipt_id: rid,
-            digest: state.undoPreview.digest || state.undoPreview.approval_digest,
+            digest:
+              state.undoPreview.review_digest ||
+              state.undoPreview.digest ||
+              state.undoPreview.approval_digest,
           });
           state.undoPreview = null;
           toast("Geri alma uygulandı.", "success");

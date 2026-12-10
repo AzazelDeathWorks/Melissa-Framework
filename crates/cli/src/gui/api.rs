@@ -1589,8 +1589,13 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
     let mut prefs = settings::read(&app).unwrap_or_default();
     prefs.last_project = Some(abs.clone());
     let _ = settings::write(&app, &prefs);
+    let changed = guard.workspace.as_deref() != Some(abs.as_path());
     guard.workspace = Some(abs.clone());
     if let Some(conv) = guard.conversation.as_mut() {
+        if changed {
+            conv.last_task = None;
+            conv.proposal = None;
+        }
         conv.workspace = Some(abs.clone());
         let _ = conv.save(&app);
     }
