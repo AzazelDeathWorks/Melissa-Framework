@@ -523,8 +523,20 @@ fn spawn_chat_turn(
     conv: Conversation,
     text: String,
 ) {
+    spawn_chat_turn_inner(ctx, guard, home, conv, text, false);
+}
+
+fn spawn_chat_turn_inner(
+    ctx: Arc<SharedGui>,
+    guard: &mut super::GuiState,
+    home: PathBuf,
+    conv: Conversation,
+    text: String,
+    from_queue: bool,
+) {
     let cancel = Arc::new(AtomicBool::new(false));
     let session_id = conv.id.clone();
+    let pre_turn_messages = conv.messages.len();
     guard.active_job = Some(ActiveJob {
         kind: "chat",
         session_id: session_id.clone(),
@@ -624,18 +636,22 @@ fn spawn_chat_turn(
                 if can_drain {
                     if let Ok(app) = console::open_app(&home) {
                         if let Ok(mut prefs) = settings::read(&app) {
-                            if let Some(q) = prefs.queues.get_mut(&id) {
-                                if !q.is_empty() {
-                                    let next_text = q.remove(0);
-                                    if q.is_empty() {
-                                        prefs.queues.remove(&id);
-                                    }
-                                    let _ = settings::write(&app, &prefs);
-                                    if let Some(c) = g.conversation.as_mut() {
-                                        let plan = c.plan;
-                                        if let Ok(prep) = c.prepare_turn(&app, plan) {
-                                            next_queued = Some((home.clone(), prep, next_text));
+                            if let Some(next_text) =
+                                prefs.queues.get(&id).and_then(|q| q.first()).cloned()
+                            {
+                                if let Some(c) = g.conversation.as_mut() {
+                                    let plan = c.plan;
+                                    if let Ok(prep) = c.prepare_turn(&app, plan) {
+                                        if let Some(q) = prefs.queues.get_mut(&id) {
+                                            if !q.is_empty() {
+                                                q.remove(0);
+                                            }
+                                            if q.is_empty() {
+                                                prefs.queues.remove(&id);
+                                            }
                                         }
+                                        let _ = settings::write(&app, &prefs);
+                                        next_queued = Some((home.clone(), prep, next_text));
                                     }
                                 }
                             }
@@ -647,6 +663,16 @@ fn spawn_chat_turn(
                 // Reload conversation from disk so any pending/reconciliation marker is visible.
                 if let Ok(app) = console::open_app(&home) {
                     if let Ok(mut reloaded) = console::chat::load(&app, &session_id) {
+                        if from_queue && reloaded.messages.len() <= pre_turn_messages {
+                            if let Ok(mut prefs) = settings::read(&app) {
+                                prefs
+                                    .queues
+                                    .entry(session_id.clone())
+                                    .or_default()
+                                    .insert(0, text.clone());
+                                let _ = settings::write(&app, &prefs);
+                            }
+                        }
                         if let Some(draft) = in_flight_draft {
                             if reloaded.draft != draft {
                                 reloaded.draft = draft;
@@ -660,7 +686,7 @@ fn spawn_chat_turn(
             }
         }
         if let Some((h, prep, next_text)) = next_queued {
-            spawn_chat_turn(ctx_done.clone(), &mut g, h, prep, next_text);
+            spawn_chat_turn_inner(ctx_done.clone(), &mut g, h, prep, next_text, true);
         }
         drop(g);
         ctx_done.emit("state_changed", json!({ "reason": "chat_finished" }));
@@ -1270,18 +1296,25 @@ fn spawn_execution(
                         })
                     {
                         if let Ok(mut prefs) = settings::read(&app) {
-                            if let Some(q) = prefs.queues.get_mut(&session_id) {
-                                if !q.is_empty() {
-                                    let next_text = q.remove(0);
-                                    if q.is_empty() {
-                                        prefs.queues.remove(&session_id);
-                                    }
-                                    let _ = settings::write(&app, &prefs);
-                                    if let Some(c) = g.conversation.as_mut() {
-                                        let plan = c.plan;
-                                        if let Ok(prep) = c.prepare_turn(&app, plan) {
-                                            next_queued = Some((home.clone(), prep, next_text));
+                            if let Some(next_text) = prefs
+                                .queues
+                                .get(&session_id)
+                                .and_then(|q| q.first())
+                                .cloned()
+                            {
+                                if let Some(c) = g.conversation.as_mut() {
+                                    let plan = c.plan;
+                                    if let Ok(prep) = c.prepare_turn(&app, plan) {
+                                        if let Some(q) = prefs.queues.get_mut(&session_id) {
+                                            if !q.is_empty() {
+                                                q.remove(0);
+                                            }
+                                            if q.is_empty() {
+                                                prefs.queues.remove(&session_id);
+                                            }
                                         }
+                                        let _ = settings::write(&app, &prefs);
+                                        next_queued = Some((home.clone(), prep, next_text));
                                     }
                                 }
                             }
@@ -1297,7 +1330,7 @@ fn spawn_execution(
             }
         }
         if let Some((h, prep, next_text)) = next_queued {
-            spawn_chat_turn(ctx_done.clone(), &mut g, h, prep, next_text);
+            spawn_chat_turn_inner(ctx_done.clone(), &mut g, h, prep, next_text, true);
         }
         drop(g);
         ctx_done.emit(
