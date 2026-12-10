@@ -72,6 +72,15 @@ pub async fn run(options: &args::Options) -> Result<Value> {
         .await?;
         return Ok(Value::Null);
     }
+    if let Command::Gui {
+        workspace,
+        port,
+        open,
+    } = &options.command
+    {
+        crate::gui::run(&home, workspace.as_deref(), *port, *open).await?;
+        return Ok(Value::Null);
+    }
     if matches!(options.command, Command::Init) {
         return App::init(&home);
     }

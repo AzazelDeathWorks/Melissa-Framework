@@ -1,0 +1,362 @@
+//! Codex/Antigravity-style local desktop GUI backed by Melissa's real host engine.
+//! Serves a self-contained workbench on 127.0.0.1 with per-session token auth and SSE streaming.
+pub(crate) mod api;
+pub(crate) mod http;
+
+use crate::{
+    Error, Result,
+    app::{App, absolute},
+    console::{self, chat::Conversation, settings},
+};
+use serde::Serialize;
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::{
+    net::TcpListener,
+    sync::{Mutex, broadcast, watch},
+};
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct LiveTool {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct NoticeEntry {
+    pub id: u64,
+    pub level: String,
+    pub text: String,
+    pub timestamp_ms: u64,
+}
+
+pub(crate) struct ActiveJob {
+    pub kind: &'static str, // "chat" | "execution"
+    pub session_id: String,
+    pub task_id: Option<String>,
+    pub cancel: Arc<AtomicBool>,
+    pub live_text: String,
+    pub live_tools: Vec<LiveTool>,
+    pub started_ms: u64,
+}
+
+pub(crate) struct GuiState {
+    pub home: PathBuf,
+    pub workspace: Option<PathBuf>,
+    pub conversation: Option<Conversation>,
+    pub active_job: Option<ActiveJob>,
+    pub notices: Vec<NoticeEntry>,
+    pub next_notice_id: u64,
+}
+
+impl GuiState {
+    pub fn push_notice(&mut self, level: &str, text: impl Into<String>) {
+        self.next_notice_id += 1;
+        let ts = crate::app::now().unwrap_or(0);
+        self.notices.push(NoticeEntry {
+            id: self.next_notice_id,
+            level: level.into(),
+            text: text.into(),
+            timestamp_ms: ts,
+        });
+        if self.notices.len() > 80 {
+            let drain = self.notices.len() - 80;
+            self.notices.drain(..drain);
+        }
+    }
+}
+
+pub(crate) struct SharedGui {
+    pub state: Mutex<GuiState>,
+    pub baseline: crate::process_measurement::Sample,
+    pub token: String,
+    pub port: u16,
+    pub events: broadcast::Sender<http::SseEvent>,
+    pub shutdown: watch::Sender<bool>,
+}
+
+impl SharedGui {
+    pub fn emit(&self, event: &'static str, payload: serde_json::Value) {
+        let _ = self.events.send(http::SseEvent {
+            event,
+            data: payload.to_string(),
+        });
+    }
+}
+
+pub struct GuiServer {
+    pub port: u16,
+    pub token: String,
+    pub url: String,
+    shutdown: watch::Sender<bool>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl GuiServer {
+    pub async fn shutdown(self) {
+        let _ = self.shutdown.send(true);
+        let _ = self.handle.await;
+    }
+}
+
+fn generate_token() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| Error::Io)?;
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn initial_workspace(app: &App, requested: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = requested {
+        if let Ok(abs) = absolute(p) {
+            if abs.is_dir() && console::suitable_project(app, &abs) {
+                return Some(abs);
+            }
+        }
+    }
+    if let Ok(prefs) = settings::read(app) {
+        if let Some(last) = prefs.last_project {
+            if last.is_dir() && console::suitable_project(app, &last) {
+                return Some(last);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.is_dir() && console::suitable_project(app, &cwd) {
+            return Some(cwd);
+        }
+    }
+    None
+}
+
+fn initial_conversation(app: &App, workspace: Option<&Path>) -> Option<Conversation> {
+    if let Ok(list) = console::chat::list(app, workspace) {
+        if let Some(latest) = list.into_iter().next() {
+            return Some(latest);
+        }
+    }
+    if let Ok(s) = app.settings() {
+        if let Ok(mut c) = Conversation::new_in(workspace, &s) {
+            let _ = c.save(app);
+            return Some(c);
+        }
+    }
+    None
+}
+
+pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> Result<GuiServer> {
+    let home = absolute(home)?;
+    let app = console::open_app(&home)?;
+    let workspace = initial_workspace(&app, workspace);
+    let conversation = initial_conversation(&app, workspace.as_deref());
+    let token = generate_token()?;
+
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|_| Error::Io)?;
+    let bound_port = listener.local_addr().map_err(|_| Error::Io)?.port();
+    let (events, _) = broadcast::channel(512);
+    let (shutdown, mut shutdown_rx) = watch::channel(false);
+
+    let shared = Arc::new(SharedGui {
+        baseline: crate::process_measurement::sample(),
+        state: Mutex::new(GuiState {
+            home: home.clone(),
+            workspace,
+            conversation,
+            active_job: None,
+            notices: Vec::new(),
+            next_notice_id: 0,
+        }),
+        token: token.clone(),
+        port: bound_port,
+        events,
+        shutdown: shutdown.clone(),
+    });
+
+    let shared_loop = shared.clone();
+    let handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _addr)) = accepted else {
+                        continue;
+                    };
+                    let ctx = shared_loop.clone();
+                    tokio::spawn(async move {
+                        let req = match http::read_request(&mut stream).await {
+                            Ok(Some(r)) => r,
+                            Ok(None) => return,
+                            Err(resp) => {
+                                http::write_response(&mut stream, resp).await;
+                                return;
+                            }
+                        };
+                        if let Err(resp) = http::validate_host_and_origin(&req, ctx.port) {
+                            http::write_response(&mut stream, resp).await;
+                            return;
+                        }
+                        if req.method == "GET" && req.path == "/api/events" {
+                            if let Err(resp) = http::validate_token(&req, &ctx.token, true) {
+                                http::write_response(&mut stream, resp).await;
+                                return;
+                            }
+                            let rx = ctx.events.subscribe();
+                            let sd = ctx.shutdown.subscribe();
+                            http::serve_sse(&mut stream, rx, sd).await;
+                            return;
+                        }
+                        let resp = api::handle(ctx, req).await;
+                        http::write_response(&mut stream, resp).await;
+                    });
+                }
+            }
+        }
+        let guard = shared_loop.state.lock().await;
+        if let Some(job) = &guard.active_job {
+            job.cancel.store(true, Ordering::Release);
+            if let Some(task_id) = &job.task_id {
+                if let Ok(app) = console::open_app(&guard.home) {
+                    let _ = app.request_control(task_id, "pause");
+                }
+            }
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{bound_port}/#token={token}");
+    Ok(GuiServer {
+        port: bound_port,
+        token,
+        url,
+        shutdown,
+        handle,
+    })
+}
+
+pub async fn run(
+    home: &Path,
+    workspace: Option<&Path>,
+    port: Option<u16>,
+    open_browser: bool,
+) -> Result {
+    let server = start_server(home, workspace, port.unwrap_or(0)).await?;
+    println!("Melissa GUI hazır: {}", server.url);
+    println!("Durdurmak için Ctrl+C veya arayüzden Çıkış kullan.");
+    if open_browser {
+        launch_browser(&server.url);
+    }
+    let mut shutdown_rx = server.shutdown.subscribe();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {
+            let _ = server.shutdown.send(true);
+        }
+        _ = async {
+            loop {
+                if shutdown_rx.changed().await.is_err() || *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+        } => {}
+    }
+    let _ = server.handle.await;
+    Ok(())
+}
+
+fn launch_browser(url: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let app_arg = format!("--app={url}");
+        for browser in [
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+            "brave-browser",
+        ] {
+            if std::process::Command::new(browser)
+                .arg(&app_arg)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        let _ = std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+pub(crate) fn sanitize_settings(s: &crate::settings::Settings) -> serde_json::Value {
+    let credential_kind = match &s.credential {
+        crate::settings::Credential::Environment { name } => json!({ "mode": "env", "env": name }),
+        crate::settings::Credential::File { path } => json!({ "mode": "file", "path": path }),
+        crate::settings::Credential::Stored { id, .. } => json!({ "mode": "stored", "id": id }),
+        crate::settings::Credential::None => json!({ "mode": "none" }),
+    };
+    let protocol = match s.protocol {
+        melissa_model_gateway::Protocol::OpenAiChatCompletions => "openai_chat_completions",
+        melissa_model_gateway::Protocol::OpenAiResponses => "openai_responses",
+        melissa_model_gateway::Protocol::AnthropicMessages => "anthropic_messages",
+    };
+    json!({
+        "provider_id": s.provider_id,
+        "model": s.model,
+        "protocol": protocol,
+        "endpoint": s.endpoint,
+        "context_tokens": s.context_tokens,
+        "max_output_tokens": s.max_output_tokens,
+        "json_object": s.json_object,
+        "native_json_schema": s.native_json_schema,
+        "vision": s.capabilities.vision,
+        "credential": credential_kind,
+        "rate_card": {
+            "input_micro_usd_per_1m": s.rate_card.input_micro_usd_per_million,
+            "output_micro_usd_per_1m": s.rate_card.output_micro_usd_per_million,
+            "source": format!("{:?}", s.rate_card.source),
+        }
+    })
+}

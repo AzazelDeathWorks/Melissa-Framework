@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Melissa — Agent Workbench</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <div id="app" class="workbench">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="Kenar çubuğu (Ctrl+B)" aria-label="Kenar çubuğu">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-name">Melissa</span>
+          <span id="version-pill" class="pill pill-muted">v0.3</span>
+        </div>
+        <button id="btn-workspace" class="chip-btn" title="Çalışma klasörünü değiştir (/project)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.2L7.7 4.5H12.5C13.33 4.5 14 5.17 14 6V11.5C14 12.33 13.33 13 12.5 13H3.5C2.67 13 2 12.33 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.3"/></svg>
+          <span id="workspace-label">Proje seçilmedi</span>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <button id="btn-model-pill" class="model-pill" title="Model ve sağlayıcı ayarları (/model)">
+          <span class="model-indicator" id="model-indicator"></span>
+          <span id="model-label">Model yapılandırılmadı</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-context-pill" class="pill pill-interactive" title="Bağlam bütçesi ve kaynak durumu (/status)">
+          <span id="context-label">Bağlam: —</span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-palette" class="icon-btn" title="Komut paleti (Ctrl+P)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5L6 8L2.5 11.5M7.5 11.5H13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-search" class="icon-btn" title="Konuşmada ara (Ctrl+F)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-toggle-tools" class="icon-btn" title="Araç ayrıntılarını aç/kapat (Ctrl+O)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M10.5 2.5L13.5 5.5L6 13H3V10L10.5 2.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="Ayarlar (/settings)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.5 4.5M11.5 11.5L12.6 12.6M12.6 3.4L11.5 4.5M4.5 11.5L3.4 12.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-toggle-inspector" class="icon-btn active" title="Sağ denetleyici paneli">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <button id="btn-exit" class="icon-btn icon-btn-danger" title="Güvenli çıkış (/exit)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2V7.5M4.5 4.2C3.3 5.2 2.5 6.7 2.5 8.4C2.5 11.4 5 13.8 8 13.8C11 13.8 13.5 11.4 13.5 8.4C13.5 6.7 12.7 5.2 11.5 4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Body -->
+    <div class="workspace-grid">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-top">
+          <button id="btn-new-chat" class="btn btn-primary btn-full">
+            <span>+ Yeni Konuşma</span>
+          </button>
+          <input id="thread-filter" class="input input-sm" type="text" placeholder="Konuşmalarda filtrele..." />
+        </div>
+        <div id="conversation-list" class="conversation-list"></div>
+        <div class="sidebar-footer">
+          <div class="sse-status">
+            <span id="sse-dot" class="status-dot"></span>
+            <span id="sse-label">Bağlanıyor...</span>
+          </div>
+          <div id="sidebar-metrics" class="sidebar-metrics">RSS: —</div>
+        </div>
+      </aside>
+
+      <!-- Center Conversation Pane -->
+      <main class="center-pane">
+        <!-- Search Bar (hidden by default) -->
+        <div id="search-bar" class="search-bar hidden">
+          <input id="search-input" class="input input-sm" type="text" placeholder="Konuşmada ara..." />
+          <span id="search-count" class="muted-sm">0/0</span>
+          <button id="btn-search-prev" class="btn btn-ghost btn-xs">Önceki</button>
+          <button id="btn-search-next" class="btn btn-ghost btn-xs">Sonraki</button>
+          <button id="btn-search-close" class="icon-btn">✕</button>
+        </div>
+
+        <!-- Setup / Warning Banners -->
+        <div id="banner-stack" class="banner-stack"></div>
+
+        <!-- Pending Native Question / Scope Card -->
+        <div id="pending-interaction-host" class="pending-host hidden"></div>
+
+        <!-- Plan Proposal Banner -->
+        <div id="proposal-bar" class="proposal-bar hidden">
+          <div class="proposal-info">
+            <span class="pill pill-emerald">Öneri Hazır</span>
+            <span id="proposal-summary" class="proposal-summary"></span>
+          </div>
+          <div class="proposal-actions">
+            <button id="btn-apply-proposal" class="btn btn-emerald btn-sm">Kapsam İncele &amp; Uygula</button>
+          </div>
+        </div>
+
+        <!-- Stream Container -->
+        <div id="messages-scroll" class="messages-scroll">
+          <div id="messages-list" class="messages-list"></div>
+        </div>
+
+        <!-- Composer Area -->
+        <div class="composer-wrap">
+          <div id="queue-strip" class="queue-strip hidden"></div>
+
+          <div class="composer-card" id="composer-card">
+            <div id="autocomplete-popover" class="autocomplete-popover hidden"></div>
+            <textarea
+              id="composer-input"
+              class="composer-input"
+              rows="1"
+              placeholder="İsteğini yaz... (/ komutlar, @ dosya ekle, Shift+Tab plan modu)"
+            ></textarea>
+            <div class="composer-toolbar">
+              <div class="composer-toolbar-left">
+                <div class="mode-switch" role="group" aria-label="Çalışma modu">
+                  <button id="btn-mode-chat" class="mode-btn active" title="Normal sohbet ve uygulama">Sohbet</button>
+                  <button id="btn-mode-plan" class="mode-btn" title="Salt okunur araştırma ve planlama (Shift+Tab)">Plan</button>
+                </div>
+                <button id="btn-compact" class="btn btn-ghost btn-xs" title="Özgün geçmişi koruyarak bağlamı özetle (/compact)">Özetle</button>
+                <button id="btn-queue-msg" class="btn btn-ghost btn-xs" title="Mesajı sonraki sıraya bırak (Ctrl+Q)">Sıraya Al</button>
+              </div>
+              <div class="composer-toolbar-right">
+                <span id="composer-hint" class="muted-xs">Enter gönder · Shift+Enter satır</span>
+                <button id="btn-stop" class="btn btn-danger btn-sm hidden" title="Çalışan işi durdur (Esc)">Durdur</button>
+                <button id="btn-send" class="btn btn-primary btn-sm" title="Gönder (Enter)">Gönder</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Inspector Pane -->
+      <aside id="inspector" class="inspector">
+        <div class="inspector-tabs">
+          <button class="tab-btn active" data-tab="diff">Değişiklik</button>
+          <button class="tab-btn" data-tab="files">Dosyalar</button>
+          <button class="tab-btn" data-tab="status">Durum</button>
+          <button class="tab-btn" data-tab="tasks">Görevler</button>
+        </div>
+
+        <!-- Tab: Diff & Undo -->
+        <section id="tab-diff" class="inspector-panel active">
+          <div class="panel-header">
+            <span class="panel-title">Değişiklikler &amp; Geri Alma</span>
+            <button id="btn-refresh-diff" class="btn btn-ghost btn-xs">Yenile</button>
+          </div>
+          <div id="diff-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Files Explorer -->
+        <section id="tab-files" class="inspector-panel">
+          <div class="panel-header">
+            <div id="files-breadcrumb" class="breadcrumb">Kök</div>
+            <button id="btn-refresh-files" class="btn btn-ghost btn-xs">Yenile</button>
+          </div>
+          <div id="files-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Status & Resources -->
+        <section id="tab-status" class="inspector-panel">
+          <div class="panel-header">
+            <span class="panel-title">Bağlam &amp; Kaynaklar</span>
+            <button id="btn-refresh-status" class="btn btn-ghost btn-xs">Ölç</button>
+          </div>
+          <div id="status-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Tasks & Audit -->
+        <section id="tab-tasks" class="inspector-panel">
+          <div class="panel-header">
+            <span class="panel-title">Görevler &amp; Kayıtlar</span>
+            <div class="panel-header-actions">
+              <button id="btn-copy-transcript" class="btn btn-ghost btn-xs">Transkript</button>
+              <button id="btn-refresh-tasks" class="btn btn-ghost btn-xs">Yenile</button>
+            </div>
+          </div>
+          <div id="tasks-content" class="panel-body"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal -->
+  <div id="modal-palette" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <input id="palette-input" class="palette-input" type="text" placeholder="Komut ara... (Esc kapat)" />
+      </div>
+      <div id="palette-list" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Settings & Provider Modal -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Sağlayıcı, Model ve Tercihler</h3>
+        <button class="icon-btn modal-close" data-close="modal-settings">✕</button>
+      </div>
+      <div class="modal-body settings-layout">
+        <!-- Consent & Spending -->
+        <div class="card">
+          <div class="card-row">
+            <div>
+              <div class="card-title">API Kullanım Onayı</div>
+              <div class="muted-xs">Model çağrıları yalnız onay açıkken ve seçtiğin sağlayıcıya gönderilir.</div>
+            </div>
+            <label class="switch">
+              <input id="pref-api-consent" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="card-row mt-10">
+            <div class="field-inline">
+              <label for="pref-spending">Konuşma harcama sınırı (USD, boş = sınırsız)</label>
+              <input id="pref-spending" class="input input-sm" type="text" placeholder="örn. 5.00" />
+            </div>
+            <button id="btn-save-prefs" class="btn btn-secondary btn-sm">Tercihleri Kaydet</button>
+          </div>
+        </div>
+
+        <!-- Saved Providers -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-title">Kayıtlı Sağlayıcılar</div>
+            <button id="btn-probe-active" class="btn btn-ghost btn-xs">Bağlantı Testi</button>
+          </div>
+          <div id="providers-list" class="providers-list"></div>
+        </div>
+
+        <!-- Add / Edit Provider -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-title" id="provider-form-title">Yeni Sağlayıcı Ekle</div>
+            <button id="btn-reset-provider-form" class="btn btn-ghost btn-xs hidden">İptal / Yeni</button>
+          </div>
+          <div id="presets-grid" class="presets-grid"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Sağlayıcı ID</label>
+              <input id="f-provider-id" class="input input-sm" placeholder="openai, deepseek, custom..." />
+            </div>
+            <div class="field">
+              <label>API Protokolü</label>
+              <select id="f-protocol" class="input input-sm">
+                <option value="openai_chat_completions">OpenAI Chat Completions</option>
+                <option value="openai_responses">OpenAI Responses</option>
+                <option value="anthropic_messages">Anthropic Messages</option>
+              </select>
+            </div>
+            <div class="field field-span2">
+              <label>Base URL (Anahtar buraya yazılmaz)</label>
+              <input id="f-base-url" class="input input-sm" placeholder="https://api.example.com/v1" />
+            </div>
+            <div class="field">
+              <label>Kimlik Bilgisi Modu</label>
+              <select id="f-cred-mode" class="input input-sm">
+                <option value="stored">Şifreli Kasada Sakla (Önerilen)</option>
+                <option value="env">Ortam Değişkeni</option>
+                <option value="file">Yerel Anahtar Dosyası</option>
+                <option value="none">Anahtarsız Yerel Sunucu</option>
+                <option value="keep" id="opt-cred-keep" disabled>Mevcut Kimlik Bilgisini Koru</option>
+              </select>
+            </div>
+            <div class="field" id="cred-value-wrap">
+              <label id="cred-value-label">API Anahtarı (Geri okunmaz)</label>
+              <input id="f-cred-value" class="input input-sm" type="password" autocomplete="off" placeholder="sk-..." />
+            </div>
+            <div class="field">
+              <label>Model ID</label>
+              <div class="input-row">
+                <input id="f-model" class="input input-sm" placeholder="gpt-5-mini, claude-sonnet-4-5..." />
+              </div>
+            </div>
+            <div class="field">
+              <label>Bağlam / Çıktı Kapasitesi (token)</label>
+              <div class="input-row">
+                <input id="f-context" class="input input-sm" type="number" value="128000" min="1024" />
+                <input id="f-output" class="input input-sm" type="number" value="8192" min="256" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Girdi / Çıktı Fiyatı (USD / 1M token, isteğe bağlı)</label>
+              <div class="input-row">
+                <input id="f-in-price" class="input input-sm" placeholder="örn. 0.50" />
+                <input id="f-out-price" class="input input-sm" placeholder="örn. 1.50" />
+              </div>
+            </div>
+            <div class="field field-checks">
+              <label class="checkbox-inline"><input id="f-json-obj" type="checkbox" checked /> JSON Object</label>
+              <label class="checkbox-inline"><input id="f-json-schema" type="checkbox" /> Native JSON Schema</label>
+              <label class="checkbox-inline"><input id="f-vision" type="checkbox" /> Görsel (Vision)</label>
+            </div>
+          </div>
+          <div class="form-footer">
+            <button id="btn-save-provider" class="btn btn-primary btn-sm">Sağlayıcıyı Kaydet ve Seç</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workspace Picker Modal -->
+  <div id="modal-workspace" class="modal-backdrop hidden">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3>Çalışma Klasörü &amp; Ortam Kontrolü</h3>
+        <button class="icon-btn modal-close" data-close="modal-workspace">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>Klasör Yolu (Mutlak veya göreli)</label>
+          <div class="input-row">
+            <input id="f-workspace-path" class="input input-sm" placeholder="/home/ubuntu/repos/..." />
+            <button id="btn-apply-workspace" class="btn btn-primary btn-sm">Bağla</button>
+          </div>
+        </div>
+        <div id="workspace-doctor-box" class="doctor-box mt-12"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contract Approval Modal (/apply) -->
+  <div id="modal-approval" class="modal-backdrop hidden">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3>Kapsam İncelemesi ve Onay</h3>
+        <button class="icon-btn modal-close" data-close="modal-approval">✕</button>
+      </div>
+      <div class="modal-body" id="approval-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-approval">Vazgeç</button>
+        <button id="btn-confirm-approval" class="btn btn-emerald btn-sm">Onayla ve Başlat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Model Picker Modal (fetched from provider) -->
+  <div id="modal-models" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>Sağlayıcı Modelleri</h3>
+        <button class="icon-btn modal-close" data-close="modal-models">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="models-filter" class="input input-sm mb-8" placeholder="Model ara..." />
+        <div id="models-list" class="models-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

@@ -17,6 +17,7 @@ pub mod domain;
 pub mod engine;
 pub mod extensions;
 pub mod frontend;
+pub mod gui;
 pub mod instructions;
 pub mod maintenance;
 pub mod preparation;
