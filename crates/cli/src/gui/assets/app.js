@@ -547,9 +547,14 @@
         : "Enter gönder · Shift+Enter satır";
     }
 
-    // Restore saved draft if input is currently untouched and empty.
+    // Sync saved draft when switching conversations or restoring into an empty input.
     const input = $("composer-input");
-    if (conv && conv.draft && !input.value && document.activeElement !== input) {
+    const convId = conv ? conv.id : null;
+    if (convId !== state.lastRenderedConvId) {
+      state.lastRenderedConvId = convId;
+      input.value = (conv && conv.draft) || "";
+      autoResizeComposer();
+    } else if (conv && conv.draft && !input.value && document.activeElement !== input) {
       input.value = conv.draft;
       autoResizeComposer();
     }

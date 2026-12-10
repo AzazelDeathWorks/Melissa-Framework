@@ -593,10 +593,30 @@ fn spawn_chat_turn(
 
         let mut g = ctx_done.state.lock().await;
         g.active_job = None;
+        let in_flight_draft = g
+            .conversation
+            .as_ref()
+            .filter(|c| c.id == session_id)
+            .map(|c| c.draft.clone())
+            .filter(|d| !d.is_empty());
         let mut next_queued: Option<(PathBuf, Conversation, String)> = None;
         match outcome {
-            Ok(updated) => {
+            Ok(mut updated) => {
                 let id = updated.id.clone();
+                let preserved = in_flight_draft.or_else(|| {
+                    console::open_app(&home)
+                        .ok()
+                        .and_then(|app| settings::read(&app).ok())
+                        .and_then(|p| p.drafts.get(&id).cloned())
+                });
+                if let Some(draft) = preserved {
+                    if !draft.is_empty() && updated.draft != draft {
+                        updated.draft = draft;
+                        if let Ok(app) = console::open_app(&home) {
+                            let _ = updated.save(&app);
+                        }
+                    }
+                }
                 let can_drain = updated.pending.is_none() && updated.proposal.is_none();
                 g.conversation = Some(updated);
                 if can_drain {
@@ -624,7 +644,13 @@ fn spawn_chat_turn(
             Err(e) => {
                 // Reload conversation from disk so any pending/reconciliation marker is visible.
                 if let Ok(app) = console::open_app(&home) {
-                    if let Ok(reloaded) = console::chat::load(&app, &session_id) {
+                    if let Ok(mut reloaded) = console::chat::load(&app, &session_id) {
+                        if let Some(draft) = in_flight_draft {
+                            if reloaded.draft != draft {
+                                reloaded.draft = draft;
+                                let _ = reloaded.save(&app);
+                            }
+                        }
                         g.conversation = Some(reloaded);
                     }
                 }
