@@ -1881,6 +1881,9 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
         (Ok(i), Ok(o)) => (i, o),
         (Err(e), _) | (_, Err(e)) => return Response::from_cli_error(e),
     };
+    let same_model = existing.as_ref().is_some_and(|e| {
+        e.provider_id == provider_id && e.endpoint == endpoint && e.model == model
+    });
     let rate_card = match (input_price, output_price) {
         (Some(input_micro_usd_per_million), Some(output_micro_usd_per_million)) => RateCard {
             input_micro_usd_per_million,
@@ -1889,7 +1892,7 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
             cache_creation_micro_usd_per_million: None,
             source: PriceSource::OperatorDeclared { note: "gui".into() },
         },
-        _ => existing
+        _ if same_model => existing
             .as_ref()
             .map(|e| e.rate_card.clone())
             .unwrap_or(RateCard {
@@ -1899,6 +1902,13 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
                 cache_creation_micro_usd_per_million: None,
                 source: PriceSource::Unknown,
             }),
+        _ => RateCard {
+            input_micro_usd_per_million: 0,
+            output_micro_usd_per_million: 0,
+            cached_input_micro_usd_per_million: None,
+            cache_creation_micro_usd_per_million: None,
+            source: PriceSource::Unknown,
+        },
     };
 
     let new_settings = Settings {
@@ -1923,13 +1933,25 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
         },
         json_object,
         native_json_schema,
-        single_attempt: false,
-        prompt_cache: Default::default(),
+        single_attempt: existing.as_ref().map(|e| e.single_attempt).unwrap_or(false),
+        prompt_cache: existing
+            .as_ref()
+            .map(|e| e.prompt_cache.clone())
+            .unwrap_or_default(),
         rate_card,
-        model_pool: vec![],
-        measurements: Default::default(),
-        tool_profile: Default::default(),
-        lab_variant: Default::default(),
+        model_pool: existing
+            .as_ref()
+            .map(|e| e.model_pool.clone())
+            .unwrap_or_default(),
+        measurements: existing
+            .as_ref()
+            .map(|e| e.measurements.clone())
+            .unwrap_or_default(),
+        tool_profile: existing
+            .as_ref()
+            .map(|e| e.tool_profile.clone())
+            .unwrap_or_default(),
+        lab_variant: existing.as_ref().map(|e| e.lab_variant).unwrap_or_default(),
     };
     if let Err(e) = settings::save_provider(&app, new_settings.clone()) {
         return Response::from_cli_error(e);
