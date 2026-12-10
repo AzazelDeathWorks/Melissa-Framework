@@ -537,6 +537,7 @@ fn spawn_chat_turn_inner(
     let cancel = Arc::new(AtomicBool::new(false));
     let session_id = conv.id.clone();
     let pre_turn_messages = conv.messages.len();
+    let pre_turn_tokens = (conv.input_tokens, conv.output_tokens);
     guard.active_job = Some(ActiveJob {
         kind: "chat",
         session_id: session_id.clone(),
@@ -661,23 +662,27 @@ fn spawn_chat_turn_inner(
             }
             Err(e) => {
                 // Reload conversation from disk so any pending/reconciliation marker is visible.
+                // Never auto-requeue failed items (avoids repeat provider charges and queue head-of-line blocking).
+                // If a queued message was rejected before any provider call, restore it into the draft when empty.
                 if let Ok(app) = console::open_app(&home) {
                     if let Ok(mut reloaded) = console::chat::load(&app, &session_id) {
-                        if from_queue && reloaded.messages.len() <= pre_turn_messages {
-                            if let Ok(mut prefs) = settings::read(&app) {
-                                prefs
-                                    .queues
-                                    .entry(session_id.clone())
-                                    .or_default()
-                                    .insert(0, text.clone());
-                                let _ = settings::write(&app, &prefs);
-                            }
-                        }
+                        let mut dirty = false;
                         if let Some(draft) = in_flight_draft {
                             if reloaded.draft != draft {
                                 reloaded.draft = draft;
-                                let _ = reloaded.save(&app);
+                                dirty = true;
                             }
+                        }
+                        let rejected_before_provider = from_queue
+                            && reloaded.messages.len() == pre_turn_messages
+                            && (reloaded.input_tokens, reloaded.output_tokens) == pre_turn_tokens
+                            && reloaded.pending.is_none();
+                        if rejected_before_provider && reloaded.draft.trim().is_empty() {
+                            reloaded.draft = text.clone();
+                            dirty = true;
+                        }
+                        if dirty {
+                            let _ = reloaded.save(&app);
                         }
                         g.conversation = Some(reloaded);
                     }
