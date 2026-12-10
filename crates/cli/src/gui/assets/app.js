@@ -554,7 +554,7 @@
       state.lastRenderedConvId = convId;
       input.value = (conv && conv.draft) || "";
       autoResizeComposer();
-    } else if (conv && conv.draft && !input.value && document.activeElement !== input) {
+    } else if (conv && conv.draft && !input.value) {
       input.value = conv.draft;
       autoResizeComposer();
     }

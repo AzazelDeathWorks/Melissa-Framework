@@ -677,17 +677,30 @@ fn spawn_chat_turn_inner(
                             && reloaded.messages.len() == pre_turn_messages
                             && (reloaded.input_tokens, reloaded.output_tokens) == pre_turn_tokens
                             && reloaded.pending.is_none();
+                        let mut restored_to_draft = false;
                         if rejected_before_provider && reloaded.draft.trim().is_empty() {
                             reloaded.draft = text.clone();
                             dirty = true;
+                            restored_to_draft = true;
                         }
                         if dirty {
                             let _ = reloaded.save(&app);
                         }
                         g.conversation = Some(reloaded);
+                        if rejected_before_provider && !restored_to_draft {
+                            g.push_notice(
+                                "error",
+                                format!("Sıradaki mesaj reddedildi ({e}): {text}"),
+                            );
+                        } else {
+                            g.push_notice("error", e.to_string());
+                        }
+                    } else {
+                        g.push_notice("error", e.to_string());
                     }
+                } else {
+                    g.push_notice("error", e.to_string());
                 }
-                g.push_notice("error", e.to_string());
             }
         }
         if let Some((h, prep, next_text)) = next_queued {
