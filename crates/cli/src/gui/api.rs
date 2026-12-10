@@ -1036,6 +1036,13 @@ async fn execution_approve(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
     };
+    if !settings::read(&app).unwrap_or_default().api_consent {
+        return Response::error(
+            403,
+            "denied",
+            "API kullanım onayı kapalı; görev başlatılamadı.",
+        );
+    }
     if let Err(e) = app.approve(task_id, request_id, digest) {
         return Response::from_cli_error(e);
     }
@@ -1077,6 +1084,17 @@ async fn execution_resume(ctx: Arc<SharedGui>, req: Request) -> Response {
     let mut guard = ctx.state.lock().await;
     if guard.active_job.is_some() {
         return Response::error(409, "conflict", "Etkin iş zaten çalışıyor.");
+    }
+    let app = match console::open_app(&guard.home) {
+        Ok(a) => a,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    if !settings::read(&app).unwrap_or_default().api_consent {
+        return Response::error(
+            403,
+            "denied",
+            "API kullanım onayı kapalı; görev devam ettirilemedi.",
+        );
     }
     let Some(conv) = &guard.conversation else {
         return Response::error(400, "usage", "Etkin konuşma bulunamadı.");
@@ -1182,6 +1200,11 @@ fn spawn_execution(
     tokio::spawn(async move {
         let outcome = melissa_model_gateway::visible_stream::observe(observer, async {
             let app = console::open_app(&home)?;
+            if !settings::read(&app).unwrap_or_default().api_consent {
+                return Err(Error::Denied(
+                    "API kullanım onayı kapalı; görev başlatılamadı.",
+                ));
+            }
             let root = console::chat::load(&app, &session_id)?;
             let _lock = console::chat::session_lock(&app, &root)?;
             if root.last_task.as_deref() != Some(task_id.as_str()) {
@@ -1343,20 +1366,49 @@ async fn get_diff(ctx: Arc<SharedGui>, req: Request) -> Response {
     let mut git_diff = None;
     let mut git_status = None;
     if let Some(ws) = &guard.workspace {
-        if ws.join(".git").exists() {
-            if let Ok(out) = std::process::Command::new("git")
-                .args(["status", "--short"])
+        let dot_git = ws.join(".git");
+        let git_ok = std::fs::symlink_metadata(&dot_git)
+            .map(|m| !m.file_type().is_symlink())
+            .unwrap_or(false);
+        if git_ok {
+            let hardened_git = |extra: &[&str]| {
+                let mut cmd = std::process::Command::new("git");
+                cmd.args([
+                    "--no-pager",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "core.untrackedCache=false",
+                    "-c",
+                    "core.pager=cat",
+                    "-c",
+                    "diff.external=",
+                    "-c",
+                    "diff.textconv=",
+                    "-c",
+                    "core.hooksPath=",
+                    "-c",
+                    "core.sshCommand=false",
+                    "-c",
+                    "core.askPass=false",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    "safe.bareRepository=explicit",
+                ])
+                .args(extra)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "")
+                .env("GIT_TERMINAL_PROMPT", "0")
                 .current_dir(ws)
                 .output()
-            {
+            };
+            if let Ok(out) = hardened_git(&["status", "--short"]) {
                 if out.status.success() {
                     git_status = Some(String::from_utf8_lossy(&out.stdout).into_owned());
                 }
             }
-            if let Ok(out) = std::process::Command::new("git")
-                .args(["diff", "--no-color"])
-                .current_dir(ws)
-                .output()
+            if let Ok(out) = hardened_git(&["diff", "--no-ext-diff", "--no-textconv", "--no-color"])
             {
                 if out.status.success() {
                     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();

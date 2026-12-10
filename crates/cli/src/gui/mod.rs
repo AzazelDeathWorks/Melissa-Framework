@@ -259,9 +259,11 @@ pub async fn run(
     let server = start_server(home, workspace, port.unwrap_or(0)).await?;
     println!("Melissa GUI hazır: {}", server.url);
     println!("Durdurmak için Ctrl+C veya arayüzden Çıkış kullan.");
-    if open_browser {
-        launch_browser(&server.url);
-    }
+    let _launch_file = if open_browser {
+        launch_browser(home, &server.url)
+    } else {
+        None
+    };
     let mut shutdown_rx = server.shutdown.subscribe();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {
@@ -279,10 +281,65 @@ pub async fn run(
     Ok(())
 }
 
-fn launch_browser(url: &str) {
+struct LaunchFileGuard(PathBuf);
+
+impl Drop for LaunchFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn create_private_launcher(home: &Path, url: &str) -> Option<LaunchFileGuard> {
+    let dir = home.join("gui-launch");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true).mode(0o700);
+        b.create(&dir).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(&dir).ok()?;
+    }
+    let id = generate_token().ok()?;
+    let path = dir.join(format!("open-{}.html", &id[..16]));
+    let html = format!(
+        r#"<!doctype html><meta charset="utf-8"><script>location.replace({});</script>"#,
+        serde_json::to_string(url).ok()?
+    );
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .ok()?;
+        f.write_all(html.as_bytes()).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, html.as_bytes()).ok()?;
+    }
+    let cleanup = path.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        let _ = std::fs::remove_file(cleanup);
+    });
+    Some(LaunchFileGuard(path))
+}
+
+fn launch_browser(home: &Path, url: &str) -> Option<LaunchFileGuard> {
+    let guard = create_private_launcher(home, url)?;
+    let target = url::Url::from_file_path(&guard.0)
+        .map(|u| u.to_string())
+        .ok()?;
     #[cfg(target_os = "linux")]
     {
-        let app_arg = format!("--app={url}");
+        let app_arg = format!("--app={target}");
         for browser in [
             "google-chrome",
             "chromium",
@@ -298,11 +355,11 @@ fn launch_browser(url: &str) {
                 .spawn()
                 .is_ok()
             {
-                return;
+                return Some(guard);
             }
         }
         let _ = std::process::Command::new("xdg-open")
-            .arg(url)
+            .arg(&target)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -311,7 +368,7 @@ fn launch_browser(url: &str) {
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open")
-            .arg(url)
+            .arg(&target)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -321,13 +378,14 @@ fn launch_browser(url: &str) {
     {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+            .args(["/C", "start", "", &target])
             .creation_flags(0x08000000)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
     }
+    Some(guard)
 }
 
 pub(crate) fn sanitize_settings(s: &crate::settings::Settings) -> serde_json::Value {
