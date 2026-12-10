@@ -23,7 +23,7 @@ async fn main() {
     };
     if matches!(options.command, Command::Help) {
         println!(
-            "Melissa CLI\n\n  melissa                  Doğrudan sohbet aç\n  melissa config           Sağlayıcı ve model ayarlarını aç\n  melissa session --workspace PATH\n\nİsteğini doğrudan yaz. Plan için /plan veya Shift+Tab.\nSohbet içinde: Ayarlar /settings · Model /model · Geçmiş /resume · /help\n\nTeknik otomasyon komutları: melissa --help-all"
+            "Melissa\n\n  melissa gui              Masaüstü GUI çalışma alanını aç\n  melissa                  Doğrudan terminal sohbeti aç\n  melissa config           Sağlayıcı ve model ayarlarını aç\n  melissa session --workspace PATH\n\nGUI seçenekleri: melissa gui [--workspace PATH] [--port PORT] [--no-open]\nTeknik otomasyon komutları: melissa --help-all"
         );
         return;
     }
@@ -51,7 +51,7 @@ async fn main() {
         Ok(_)
             if matches!(
                 options.command,
-                Command::Session { .. } | Command::Configure
+                Command::Session { .. } | Command::Gui { .. } | Command::Configure
             ) => {}
         Ok(value) => match if options.json {
             display::json(&value)

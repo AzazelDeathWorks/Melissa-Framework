@@ -1,4 +1,4 @@
-pub(super) const COMMANDS: &[(&str, &str)] = &[
+pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Komutlar ve klavye kısayolları"),
     ("/status", "Bağlam, bütçe ve kaynaklar · API çağırmaz"),
     ("/settings", "Sağlayıcı, model ve tercihler"),
