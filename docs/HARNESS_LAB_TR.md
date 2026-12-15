@@ -5,6 +5,12 @@ ve korumalı kabul tarifine sahip iki kolda ölçer. Her deneme yeni bir çalı�
 klasörü ve şifreli görev deposu açar. Dosya kapsamı, korumalı kabul ve kaynak
 kontrolleri deney sırasında da uygulanır.
 
+Dağıtımın SDK imajı yerelde yoksa, operatör kendi doğruladığı imajın tam
+`sha256:` kimliğini derleme sırasında `MELISSA_BUILD_SDK_IMAGE` ile sabitleyebilir.
+Bu seçim ikilinin parçasıdır; çalışma anındaki ortam veya model değiştiremez.
+`doctor` ve dondurulmuş plan aynı kimliği göstermelidir. İmajın seçilen dilin
+SDK yollarını sağlaması gerekir; imajı seçmek o dilin çalıştığını kanıtlamaz.
+
 ## Bir deney çalıştırmak
 
 Özel planı, sağlayıcı ayarlarını, beklenen cevapları ve çıktı klasörünü
