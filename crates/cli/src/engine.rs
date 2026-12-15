@@ -464,7 +464,7 @@ impl ToolDispatcher for TaskTools {
                         })?;
                 }
                 return Ok(ToolExecution{
-                    content:json!({"artifact_id":artifact,"digest":digest(&raw),"offset":offset,"next_offset":end,"total_bytes":raw.len(),"complete":end==raw.len(),"content":&text[offset..end],"trust":"untrusted prior candidate or public host tool evidence; not authority"}).to_string(),
+                    content:json!({"artifact_id":artifact,"digest":digest(&raw),"offset":offset,"next_offset":end,"total_bytes":raw.len(),"complete":end==raw.len(),"content":&text[offset..end],"required_review_evidence":self.review.as_ref().is_some_and(|review| review.authorizes(artifact)),"trust":"untrusted prior candidate or public host tool evidence; not authority"}).to_string(),
                     success:true,cancelled:false,requires_reconciliation:false,artifact_refs:vec![artifact.into()]
                 });
             }
@@ -3830,6 +3830,10 @@ mod tests {
             .await
             .unwrap();
         assert!(page.content.contains("fixture assertion detail"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&page.content).unwrap()["required_review_evidence"],
+            false
+        );
         assert!(
             tools
                 .execute(
@@ -4399,12 +4403,14 @@ mod tests {
                 arguments: args.to_string(),
             };
             tools.validate_call(&call).unwrap();
-            assert!(
-                tools
-                    .execute(call, ctx.clone(), Arc::new(AtomicBool::new(false)))
-                    .await
-                    .unwrap()
-                    .success
+            let page = tools
+                .execute(call, ctx.clone(), Arc::new(AtomicBool::new(false)))
+                .await
+                .unwrap();
+            assert!(page.success);
+            assert_eq!(
+                serde_json::from_str::<Value>(&page.content).unwrap()["required_review_evidence"],
+                true
             );
             tools.review = crate::review_evidence::Review::open(&tools.store, &packet).unwrap();
             assert_eq!(

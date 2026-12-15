@@ -72,7 +72,7 @@ fn store_error(_: StoreError) -> GatewayError {
 // Preserve these exact pages until a subsequent assistant response proves that
 // there was a dispatch opportunity. Older pages may then be archived normally.
 fn pending_review_pages(messages: &[Message]) -> std::collections::BTreeSet<String> {
-    messages
+    let calls: std::collections::BTreeSet<_> = messages
         .iter()
         .rev()
         .find_map(|message| {
@@ -89,7 +89,28 @@ fn pending_review_pages(messages: &[Message]) -> std::collections::BTreeSet<Stri
                 None
             }
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    messages
+        .iter()
+        .filter_map(|message| {
+            let Message::ToolResult {
+                call_id,
+                content,
+                is_error: false,
+            } = message
+            else {
+                return None;
+            };
+            // The host labels optional pages explicitly. Legacy observations without
+            // this label remain protected because they may already have a receipt.
+            (calls.contains(call_id)
+                && serde_json::from_str::<serde_json::Value>(content)
+                    .ok()
+                    .and_then(|value| value["required_review_evidence"].as_bool())
+                    != Some(false))
+            .then(|| call_id.clone())
+        })
+        .collect()
 }
 pub fn history_prefix(run: &str) -> String {
     format!("context-history:{run}:")
