@@ -27,6 +27,8 @@ Aktif ürün kapsamı 6 Core ve 12 Code profilidir. Genel tanımlar diğer alanl
 - Türlü proje belleği, başarısız yaklaşım geçmişi ve kullanıcı değişikliğini koruyan seçili/tur geri alma.
 - Göreve göre sıralı uzman seçimi, kaynak sürümüne bağlı devir ve yürütücünün doğruladığı model plan önerileri.
 
+[Ajan seçimi, kanıt okuma denetimi ve ölçüm sınırları](docs/AGENT_RELIABILITY_TR.md).
+
 Desteklenen diller, çalışma sınırları ve komutlar:
 [CLI kullanım rehberi](docs/CLI_CAPABILITIES_TR.md).
 Teknik otomasyondaki görev taslağı yerel kurallarla hazırlanır; terminal konuşmasındaki model planlaması ayrı bir akıştır. Model ayarı, harcama tercihi ve incelenmiş ortamla

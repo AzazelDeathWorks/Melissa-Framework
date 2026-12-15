@@ -403,6 +403,7 @@ impl App {
         self.require_separate_workspace(&repo)?;
         let discovery = discover(&repo)?;
         let config = discovery.contract(environment.clone());
+        let image_present = crate::views::image_present(&environment.image_id);
         let transfer_ok = discovery.source_files + 2
             <= melissa_container_executor::MAX_SNAPSHOT_FILES
             && discovery.source_bytes + include_bytes!("worker.py").len() as u64 + 16384
@@ -411,7 +412,7 @@ impl App {
                     .disk_bytes
                     .min(melissa_container_executor::MAX_SNAPSHOT_BYTES);
         Ok(
-            json!({"command":"project doctor","discovery":discovery,"environment":environment,"repository_limits":melissa_repository::Limits::default(),"transfer_limits":{"files":melissa_container_executor::MAX_SNAPSHOT_FILES,"bytes":melissa_container_executor::MAX_SNAPSHOT_BYTES,"preflight":if transfer_ok{"PASS"}else{"BLOCKED"}},"runtime_preflight":"NOT_RUN","ready_for_scope_review":config.is_ok() && transfer_ok,"blocker":config.err().map(|e|e.to_string()),"physical_capacity":"inspect with project_process preflight inside the selected worker; configured limits are not detected free RAM","model_calls":0}),
+            json!({"command":"project doctor","discovery":discovery,"environment":environment,"worker_image_available":image_present,"repository_limits":melissa_repository::Limits::default(),"transfer_limits":{"files":melissa_container_executor::MAX_SNAPSHOT_FILES,"bytes":melissa_container_executor::MAX_SNAPSHOT_BYTES,"preflight":if transfer_ok{"PASS"}else{"BLOCKED"}},"runtime_preflight":"NOT_RUN","runtime_preflight_policy":"approved private-worker tool/version probes and explicitly approved offline sync before the first model request; no network install","ready_for_scope_review":config.is_ok() && transfer_ok,"ready_for_model_spend":false,"blocker":config.err().map(|e|e.to_string()).or_else(||(!image_present).then(||"Selected immutable worker image unavailable; install the reviewed image before execution.".to_owned())),"physical_capacity":"inspect with project_process preflight inside the selected worker; configured limits are not detected free RAM","model_calls":0}),
         )
     }
 }

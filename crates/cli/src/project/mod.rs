@@ -3,7 +3,7 @@ pub mod discovery;
 mod disk;
 pub mod runtime;
 pub mod task;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) mod tests;
 pub mod tools;
 use crate::{Error, Result};

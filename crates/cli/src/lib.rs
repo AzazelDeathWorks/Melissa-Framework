@@ -26,6 +26,7 @@ pub mod project_memory;
 pub mod recipe;
 mod repository_signals;
 pub mod resources;
+mod review_evidence;
 pub mod services;
 pub mod session;
 mod session_ui;

@@ -71,6 +71,7 @@ tarafında sabitlendiğine dair kanıt oluşturmazlar.
 | `repository_index_cache` | `repository_index_cache_off` | Görevler arası kalıcı indeks önbelleğini ayırır. İndeksli arama korunur. |
 | `project_memory` | `project_memory_off` | Proje belleği araçlarını ayırır. Yarar ölçümü için yetkili, kaynakla eşleşen önceki bellek gerekir. |
 | `adaptive_replanning` | `adaptive_replanning_off` | Modelin plan önerisi aracını ayırır. Seri uzman sırası ve korumalı QA uygulanır. |
+| `agent_strategy` | `agent_strategy_off` | Aynı onaylı tek yazıcıyı seri uzman zinciriyle karşılaştırır. Özel host QA, kaynak, oracle ve toplam bütçe aynıdır; yalnız korunan program tariflerinde kullanılır. |
 | `tool_profile` | Seçilen araç profili | İki etkili araç profilini aynı modelle karşılaştırır. |
 | `model_routing` | Birincil model | Aynı birincil ayarla alternatif model havuzunun etkisini ölçer. |
 | `runtime_revision` | Ayrı, sabit ikili dosya | Birden çok değişiklik içerebilen iki sürümü karşılaştırır. İki ikili de Lab ölçüm sözleşmesini destekler. |

@@ -58,11 +58,39 @@ fn default_language() -> Language {
     Language::Python
 }
 impl Recipe {
-    /// New executable tasks always keep independent testing and final review.
+    pub(crate) fn single_agent_control(mut self) -> Result<Self> {
+        self.validate()?;
+        if self.domain.is_some() || self.project.is_some() {
+            return Err(Error::Usage(
+                "Single-agent lab control requires a protected program acceptance recipe.",
+            ));
+        }
+        let writers = self
+            .agents
+            .iter()
+            .filter(|step| step.write)
+            .cloned()
+            .collect::<Vec<_>>();
+        if writers.len() != 1 {
+            return Err(Error::Usage(
+                "Single-agent lab control needs exactly one approved writer.",
+            ));
+        }
+        self.agents = writers;
+        self.validate()?;
+        Ok(self)
+    }
+    /// New writable tasks keep independent model testing and final review.
     /// This is done before the task contract and its operator approval exist.
     /// Deserializing/resuming a historical recipe never rewrites its authority.
     pub(crate) fn with_serial_verification(mut self) -> Result<Self> {
         self.validate()?;
+        // No mutation means there is no implementation/test handoff to verify.
+        // Host final checks remain unchanged. Do not add model-only test and
+        // review rounds to a deliberately read-only task.
+        if self.agents.iter().all(|s| !s.write) {
+            return Ok(self);
+        }
         let review = if self
             .agents
             .last()
@@ -309,7 +337,7 @@ impl Recipe {
     }
     pub fn public_plan(&self) -> Value {
         if let Some(project) = &self.project {
-            return json!({"agents":self.agents,"writable_paths":self.writable_paths,"protected_paths":self.protected_paths,"project":project.public_summary().unwrap_or(serde_json::Value::Null),"scope_amendments":"operator-approved paths at safe pause/resume; same task, budget and deadline","acceptance_kind":"host_source_bound_project_checks","private_oracle":false,"max_cost_micro_usd":self.max_cost_micro_usd,"wall_time_ms":self.wall_time_ms,"source_access":"visible_snapshot_only_no_host_writeback"});
+            return json!({"agents":self.agents,"host_verification_profile":"melissa.code.test-engineer","writable_paths":self.writable_paths,"protected_paths":self.protected_paths,"project":project.public_summary().unwrap_or(serde_json::Value::Null),"scope_amendments":"operator-approved paths at safe pause/resume; same task, budget and deadline","acceptance_kind":"host_source_bound_project_checks","private_oracle":false,"max_cost_micro_usd":self.max_cost_micro_usd,"wall_time_ms":self.wall_time_ms,"source_access":"visible_snapshot_only_no_host_writeback"});
         }
         if let Some(domain) = &self.domain {
             return json!({"agents":self.agents,"writable_paths":self.writable_paths,"protected_paths":self.protected_paths,"workload":domain.public_plan(),"expected_answers_sent_to_model":false,"max_cost_micro_usd":self.max_cost_micro_usd,"wall_time_ms":self.wall_time_ms});

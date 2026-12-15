@@ -42,11 +42,11 @@ for p in ["home", "tmp", "cargo", "target", "uv-cache", "npm-cache", "mise-cache
 # Only prepared image caches, never host credentials/configuration. Copies live
 # under the same kernel-enforced private disk budget as the project snapshot.
 CACHE_ROOT = Path("/opt/melissa-project-cache")
-for src, dst in [(CACHE_ROOT / name, PRIVATE / target) for name, target in
-                 [("uv", "uv-cache"), ("npm", "npm-cache"), ("pnpm", "pnpm-store"), ("yarn", "yarn-cache")]]:
+for src, dst in ([] if P.get("preflight_only") else [(CACHE_ROOT / name, PRIVATE / target) for name, target in
+                 [("uv", "uv-cache"), ("npm", "npm-cache"), ("pnpm", "pnpm-store"), ("yarn", "yarn-cache")]]):
     if src.is_dir():
         shutil.copytree(src, dst, dirs_exist_ok=True)
-for name in ["registry", "git"]:
+for name in ([] if P.get("preflight_only") else ["registry", "git"]):
     src = CACHE_ROOT / "cargo" / name
     if not src.is_dir():
         src = Path("/usr/local/cargo") / name
