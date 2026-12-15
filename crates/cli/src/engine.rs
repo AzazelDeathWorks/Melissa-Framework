@@ -237,25 +237,29 @@ impl TaskTools {
             .adaptive
             .as_ref()
             .ok_or_else(|| GatewayError::invalid("ledger absent"))?;
-        if !ledger
-            .candidate_artifacts
-            .values()
-            .chain(ledger.failed_attempts.values())
-            .chain(
-                ledger
-                    .failed_approaches
-                    .values()
-                    .map(|a| &a.last_evidence_ref),
-            )
-            .chain(ledger.observation_refs.values())
-            .chain(
-                ledger
-                    .repairs
-                    .iter()
-                    .map(|repair| &repair.diagnostic.evidence_ref),
-            )
-            .chain(ledger.last_patch.iter())
-            .any(|id| id == artifact)
+        if !self
+            .review
+            .as_ref()
+            .is_some_and(|review| review.authorizes(artifact))
+            && !ledger
+                .candidate_artifacts
+                .values()
+                .chain(ledger.failed_attempts.values())
+                .chain(
+                    ledger
+                        .failed_approaches
+                        .values()
+                        .map(|a| &a.last_evidence_ref),
+                )
+                .chain(ledger.observation_refs.values())
+                .chain(
+                    ledger
+                        .repairs
+                        .iter()
+                        .map(|repair| &repair.diagnostic.evidence_ref),
+                )
+                .chain(ledger.last_patch.iter())
+                .any(|id| id == artifact)
         {
             return Err(GatewayError::new(
                 ErrorKind::Authorization,
@@ -4121,6 +4125,41 @@ mod tests {
         tools.history_read = true;
         tools.review = crate::review_evidence::Review::open(&tools.store, &packet).unwrap();
         let admitted_manifest = tools.review.as_ref().unwrap().manifest();
+        // Re-running the same check replaces the current ledger pointer. The
+        // immutable handoff's public evidence must remain readable in this lease.
+        let inherited = admitted_manifest[0]["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        scheduler
+            .lock()
+            .unwrap()
+            .observe_check(
+                &packet.lease,
+                "code_tests",
+                &source,
+                true,
+                "new check observation replaces prior pointer",
+            )
+            .unwrap();
+        assert!(
+            !scheduler
+                .lock()
+                .unwrap()
+                .state()
+                .unwrap()
+                .adaptive
+                .unwrap()
+                .observation_refs
+                .values()
+                .any(|reference| reference == &inherited)
+        );
+        tools.authorize_evidence(&inherited).unwrap();
+        assert!(
+            tools
+                .authorize_evidence("unrelated:private-oracle")
+                .is_err()
+        );
         let candidate = ToolCall {
             id: "submit-before-read".into(),
             name: "submit_candidate".into(),

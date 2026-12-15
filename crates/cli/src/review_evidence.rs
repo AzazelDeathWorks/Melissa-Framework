@@ -35,6 +35,11 @@ pub(crate) struct Review {
     required: BTreeMap<String, Evidence>,
 }
 impl Review {
+    /// A required reference was authorized by the immutable active handoff.
+    /// A newer ledger observation must not revoke that lease's read access.
+    pub(crate) fn authorizes(&self, artifact: &str) -> bool {
+        self.required.contains_key(artifact)
+    }
     pub(crate) fn matches_source(&self, source: &str) -> bool {
         self.source == source
     }
