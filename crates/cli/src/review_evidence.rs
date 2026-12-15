@@ -153,6 +153,14 @@ impl Review {
                 "reader":"task_evidence_read","arguments":{"artifact_id":reference,"offset":offset,"max_bytes":16384}})
         }).collect::<Vec<_>>())
     }
+    /// The admitted prompt must remain byte-identical on continuation. Read
+    /// progress belongs only in tool observations, never in prepared context.
+    pub(crate) fn manifest(&self) -> serde_json::Value {
+        serde_json::json!(self.required.iter().map(|(reference,evidence)| {
+            serde_json::json!({"artifact_id":reference,"digest":evidence.digest,"total_bytes":evidence.bytes,
+                "reader":"task_evidence_read","arguments":{"artifact_id":reference,"offset":0,"max_bytes":16384}})
+        }).collect::<Vec<_>>())
+    }
 }
 
 #[cfg(test)]

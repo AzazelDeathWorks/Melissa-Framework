@@ -1988,7 +1988,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|d| node.effects.contains(d.kind.effect())),
             };
-            let review_evidence = task_tools.review.as_ref().map(|review| review.pending());
+            let review_evidence = task_tools.review.as_ref().map(|review| review.manifest());
             let mut context_tools = node.tools.clone();
             if lab == crate::settings::LabVariant::ProjectMemoryOff {
                 context_tools.remove("memory.search");
@@ -4120,6 +4120,7 @@ mod tests {
         );
         tools.history_read = true;
         tools.review = crate::review_evidence::Review::open(&tools.store, &packet).unwrap();
+        let admitted_manifest = tools.review.as_ref().unwrap().manifest();
         let candidate = ToolCall {
             id: "submit-before-read".into(),
             name: "submit_candidate".into(),
@@ -4160,6 +4161,11 @@ mod tests {
                     .success
             );
             tools.review = crate::review_evidence::Review::open(&tools.store, &packet).unwrap();
+            assert_eq!(
+                tools.review.as_ref().unwrap().manifest(),
+                admitted_manifest,
+                "prepared reviewer input must not change after reading a page"
+            );
             pages += 1;
             assert!(pages < 100);
         }
