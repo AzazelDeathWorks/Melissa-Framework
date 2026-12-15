@@ -244,20 +244,20 @@ impl App {
         // A bare basename is useful only if it identifies exactly one file.
         // Ambiguous names never authorize every matching directory.
         let mut ambiguous = BTreeSet::new();
-        if mentioned.is_empty() {
-            let mut names = std::collections::BTreeMap::<&str, Vec<&str>>::new();
-            for file in &snap.files {
-                let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-                if mentions(goal, name) {
-                    names.entry(name).or_default().push(&file.path);
-                }
+        // Resolve every separately named basename even alongside exact paths.
+        // Exact repository-root paths retain precedence over basename lookup.
+        let mut names = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+        for file in &snap.files {
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+            if !mentioned.contains(name) && mentions(goal, name) {
+                names.entry(name).or_default().push(&file.path);
             }
-            for (name, paths) in names {
-                if paths.len() == 1 {
-                    mentioned.insert(paths[0].to_owned());
-                } else {
-                    ambiguous.insert(name.to_owned());
-                }
+        }
+        for (name, paths) in names {
+            if paths.len() == 1 {
+                mentioned.insert(paths[0].to_owned());
+            } else {
+                ambiguous.insert(name.to_owned());
             }
         }
         let scope_basis = if !mentioned.is_empty() {
@@ -396,7 +396,7 @@ impl App {
             Step { profile, goal: format!("{purpose}. Task goal: {goal}"), write: can_write }
         }).collect::<Vec<_>>();
         let adaptive = json!({
-            "selection_evidence":{"scope_basis":scope_basis,"ambiguous_basenames":ambiguous,"risk_paths":risk_paths,"semantic_understanding":false,"module_basis":"nearest captured package manifest; directories alone are not modules","scope_warning":if scope_basis=="repository_fallback"{Some("No exact file identified; proposed scope covers visible code. Narrow the scope before approval if this is a small task.")}else if scope_basis=="ambiguous_paths"{Some("Filename is ambiguous. Choose an exact path before authorizing writes.")}else{None}},
+            "selection_evidence":{"scope_basis":scope_basis,"ambiguous_basenames":ambiguous,"risk_paths":risk_paths,"semantic_understanding":false,"module_basis":"nearest captured package manifest; directories alone are not modules","scope_warning":if !ambiguous.is_empty(){Some("Filename is ambiguous. Choose an exact path before authorizing writes.")}else if scope_basis=="repository_fallback"{Some("No exact file identified; proposed scope covers visible code. Narrow the scope before approval if this is a small task.")}else{None}},
             "mode":mode,"write_intent":write,"source_digest":snap.digest,"guidance":crate::instructions::load(&self.home,&repo,&AtomicBool::new(false))?,
             "task_goal":goal, "complexity":melissa_workflow::adaptive::complexity(&signals),
             "signals":signals, "specialist_selection":melissa_workflow::adaptive::selection_explanation(&signals,&agents.iter().map(|s|s.profile.clone()).collect::<Vec<_>>()), "dependency_evidence":dependency_evidence,
@@ -586,6 +586,7 @@ mod selection_tests {
         std::fs::create_dir(root.join("other")).unwrap();
         for p in [
             "src/user.py",
+            "src/helpers.py",
             "src/main.py",
             "other/main.py",
             "src/tests.py",
@@ -608,6 +609,30 @@ mod selection_tests {
                 "explicit_paths",
                 vec!["src/user.py"],
             ),
+            (
+                6,
+                "fix ./src/main.py and helpers.py",
+                "explicit_paths",
+                vec!["src/helpers.py", "src/main.py"],
+            ),
+            (
+                7,
+                r"fix .\src\main.py and helpers.py",
+                "explicit_paths",
+                vec!["src/helpers.py", "src/main.py"],
+            ),
+            (
+                8,
+                "fix ./src/user.py and main.py",
+                "explicit_paths",
+                vec!["src/user.py"],
+            ),
+            (
+                9,
+                "fix src/user.py and src/main.py",
+                "explicit_paths",
+                vec!["src/main.py", "src/user.py"],
+            ),
         ] {
             let result = app
                 .prepare(
@@ -621,6 +646,18 @@ mod selection_tests {
             assert_eq!(plan["selection_evidence"]["scope_basis"], basis, "{goal}");
             assert_eq!(plan["scope"]["proposed_writes"], json!(paths), "{goal}");
             assert_eq!(plan["selection_evidence"]["semantic_understanding"], false);
+            assert_eq!(
+                plan["selection_evidence"]["ambiguous_basenames"],
+                if index == 2 || index == 8 {
+                    json!(["main.py"])
+                } else {
+                    json!([])
+                },
+                "{goal}"
+            );
+            if index == 8 {
+                assert!(plan["selection_evidence"]["scope_warning"].is_string());
+            }
             if index == 4 {
                 assert_eq!(plan["milestones"].as_array().unwrap().len(), 1);
             }
@@ -641,6 +678,21 @@ mod selection_tests {
             result["preparation"]["adaptive_plan"]["selection_evidence"]["scope_warning"]
                 .is_string()
         );
+        std::fs::write(root.join("main.py"), "print(1)\n").unwrap();
+        let root_scope = app
+            .prepare(
+                &root,
+                "fix main.py and helpers.py",
+                &temp.path().join("root-scope.json"),
+                None,
+            )
+            .unwrap();
+        let plan = &root_scope["preparation"]["adaptive_plan"];
+        assert_eq!(
+            plan["scope"]["proposed_writes"],
+            json!(["main.py", "src/helpers.py"])
+        );
+        assert_eq!(plan["selection_evidence"]["ambiguous_basenames"], json!([]));
     }
 }
 
