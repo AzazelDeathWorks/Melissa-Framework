@@ -878,9 +878,8 @@ impl ContextCompiler {
             } else {
                 None
             };
-            let Some(i) = candidate else {
-                // The conservative per-replacement saving can understate the
-                // actual saving. Recount before rejecting a now-fitting view.
+            let Some((i, saved_bytes)) = candidate else {
+                // Recount the modified request before rejecting its envelope.
                 let mut remaining = ByteCount(0);
                 serde_json::to_writer(&mut remaining, &request)
                     .map_err(|_| failure("history byte recount"))?;
@@ -905,12 +904,7 @@ impl ContextCompiler {
                     self.source_scope.as_deref(),
                 )?;
                 let replacement = placeholder(&record);
-                excess = excess.saturating_sub(
-                    content
-                        .len()
-                        .saturating_sub(replacement.len().saturating_mul(2).saturating_add(256))
-                        as u64,
-                );
+                excess = excess.saturating_sub(saved_bytes);
                 *content = replacement;
                 self.archived
                     .insert((task.into(), run.into(), call_id.clone()), record.clone());
@@ -1035,7 +1029,7 @@ impl ContextCompiler {
                 } else {
                     None
                 };
-                let Some(i) = candidate else {
+                let Some((i, saved_bytes)) = candidate else {
                     if scanned > batch_start {
                         break;
                     }
@@ -1057,12 +1051,7 @@ impl ContextCompiler {
                         self.source_scope.as_deref(),
                     )?;
                     let replacement = placeholder(&record);
-                    debt = debt.saturating_sub(
-                        content
-                            .len()
-                            .saturating_sub(replacement.len().saturating_mul(2).saturating_add(256))
-                            as u64,
-                    );
+                    debt = debt.saturating_sub(saved_bytes);
                     *content = replacement;
                     self.archived
                         .insert((task.into(), run.into(), call_id.clone()), record.clone());
@@ -1088,23 +1077,28 @@ fn capacity_candidate(
     start: usize,
     pending_review_pages: &std::collections::BTreeSet<String>,
     run: &str,
-) -> Option<usize> {
-    (start..messages.len()).find(|&index| {
+) -> Option<(usize, u64)> {
+    (start..messages.len()).find_map(|index| {
         let Message::ToolResult {
             call_id, content, ..
         } = &messages[index]
         else {
-            return false;
+            return None;
         };
         if pending_review_pages.contains(call_id) {
-            return false;
+            return None;
         }
         let replacement = placeholder(&observation(run, call_id, content));
         let mut before = ByteCount(0);
         let mut after = ByteCount(0);
-        serde_json::to_writer(&mut before, content).is_ok()
-            && serde_json::to_writer(&mut after, &replacement).is_ok()
-            && before.0 > after.0
+        serde_json::to_writer(&mut before, content).ok()?;
+        serde_json::to_writer(&mut after, &replacement).ok()?;
+        // All supported native encoders serialize the tool observation as one
+        // JSON string. Message framing stays fixed. Use that same byte saving
+        // for admission batching; an old heuristic can report zero here and
+        // needlessly hide every remaining small observation. Exact tokenizers
+        // still trigger a recount after each substitution above.
+        (before.0 > after.0).then(|| (index, before.0 - after.0))
     })
 }
 

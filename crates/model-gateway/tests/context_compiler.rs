@@ -1434,6 +1434,35 @@ fn medium_recent_diagnostics_are_recoverable_under_capacity_pressure() {
 }
 
 #[test]
+fn small_observations_stop_archiving_once_the_next_request_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, task, _) = setup(dir.path());
+    let protocol = Protocol::OpenAiChatCompletions;
+    let mut request = request(protocol, 3);
+    for message in &mut request.messages {
+        if let Message::ToolResult { content, .. } = message {
+            *content = "compiler diagnostic ü\n".repeat(75);
+        }
+    }
+    let last = request.messages.last().unwrap().clone();
+    let (_, report) = intelligent()
+        .compile(
+            &mut request,
+            &HttpTransport::new(true).unwrap(),
+            &endpoint(protocol),
+            8_000,
+            &mut store,
+            &task,
+            "medium-diagnostics",
+            vec![],
+        )
+        .unwrap();
+    assert!(report.conservative_input_units + report.reserved_output_tokens <= 8_000);
+    assert!(!report.archived.is_empty());
+    assert_eq!(request.messages.last(), Some(&last));
+}
+
+#[test]
 fn archive_links_that_grow_small_observations_are_not_substituted() {
     let dir = tempfile::tempdir().unwrap();
     let (mut store, task, _) = setup(dir.path());
