@@ -93,6 +93,20 @@ fn limits() -> ContainerLimits {
         max_processes: 128,
     }
 }
+fn preflight_control_state(stopped: bool, pause: bool, cancel: bool) -> Result<bool> {
+    if !stopped {
+        return Err(Error::Reconciliation(
+            "Ortam kontrolü sürecinin kapanışı doğrulanmadı.",
+        ));
+    }
+    if pause {
+        return Ok(true);
+    }
+    if cancel {
+        return Err(Error::Conflict("Ortam kontrolü iptal edildi."));
+    }
+    Ok(false)
+}
 fn qa(
     store: LocalStore,
     t: &TaskContractV1,
@@ -1771,16 +1785,12 @@ impl App {
                 "project.preflight",
                 &bytes(&result)?,
             )?;
-            if control.pause.load(Ordering::Acquire) {
+            if preflight_control_state(
+                native_stop_proven(store, &t.task_id)?,
+                control.pause.load(Ordering::Acquire),
+                control.cancel.load(Ordering::Acquire),
+            )? {
                 return Ok(json!({"paused":true}));
-            }
-            if control.cancel.load(Ordering::Acquire) {
-                return Err(Error::Conflict("Ortam kontrolü iptal edildi."));
-            }
-            if !native_stop_proven(store, &t.task_id)? {
-                return Err(Error::Reconciliation(
-                    "Ortam kontrolü sürecinin kapanışı doğrulanmadı.",
-                ));
             }
             if result["status"] != "PASS"
                 || result["source_digest"] != repo.snapshot(&control.cancel)?.digest
@@ -3225,6 +3235,21 @@ mod tests {
         .unwrap();
         // Construction validates the actual model/output registration and host
         // gateway policy. There is no HTTP request or credential resolution.
+    }
+    #[test]
+    fn unproven_preflight_stop_requires_reconciliation_even_when_paused_or_cancelled() {
+        for (pause, cancel) in [(true, false), (false, true), (true, true), (false, false)] {
+            assert!(matches!(
+                preflight_control_state(false, pause, cancel),
+                Err(Error::Reconciliation(_))
+            ));
+        }
+        assert!(preflight_control_state(true, true, false).unwrap());
+        assert!(!preflight_control_state(true, false, false).unwrap());
+        assert!(matches!(
+            preflight_control_state(true, false, true),
+            Err(Error::Conflict(_))
+        ));
     }
     #[test]
     fn immutable_qa_child_binds_new_source_and_evidence_mirroring_is_idempotent() {
