@@ -243,6 +243,15 @@ fn archive_schema(scope: Option<&str>) -> String {
         },
     )
 }
+fn observation(run: &str, call: &str, content: &str) -> ArchivedObservation {
+    let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
+    ArchivedObservation {
+        call_id: call.into(),
+        artifact_ref: format!("{}{hash}", history_prefix(run)),
+        source_digest: format!("blake3:{hash}"),
+        original_bytes: content.len(),
+    }
+}
 fn archive(
     store: &mut LocalStore,
     task: &str,
@@ -251,13 +260,13 @@ fn archive(
     content: &str,
     source_scope: Option<&str>,
 ) -> Result<ArchivedObservation> {
-    let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
-    let id = format!("{}{hash}", history_prefix(run));
-    match store.artifact_metadata(task, &id) {
+    let record = observation(run, call, content);
+    let id = &record.artifact_ref;
+    match store.artifact_metadata(task, id) {
         Ok(meta) => {
             if meta.logical_type != "context.archived-observation"
                 || meta.schema_version != archive_schema(source_scope)
-                || store.get_artifact(task, &id).map_err(store_error)? != content.as_bytes()
+                || store.get_artifact(task, id).map_err(store_error)? != content.as_bytes()
             {
                 return Err(failure("context archive collision"));
             }
@@ -280,12 +289,7 @@ fn archive(
         }
         Err(e) => return Err(store_error(e)),
     }
-    Ok(ArchivedObservation {
-        call_id: call.into(),
-        artifact_ref: id,
-        source_digest: format!("blake3:{hash}"),
-        original_bytes: content.len(),
-    })
+    Ok(record)
 }
 impl ContextCompiler {
     fn prepare(
@@ -870,7 +874,7 @@ impl ContextCompiler {
             .saturating_sub(transport.request_limits().max_history_bytes as u64);
         while excess > 0 {
             let candidate = if can_archive {
-                capacity_candidate(&request.messages, scanned, &pending_review_pages)
+                capacity_candidate(&request.messages, scanned, &pending_review_pages, run)
             } else {
                 None
             };
@@ -1027,7 +1031,7 @@ impl ContextCompiler {
             let batch_start = scanned;
             while debt > 0 {
                 let candidate = if can_archive {
-                    capacity_candidate(&request.messages, scanned, &pending_review_pages)
+                    capacity_candidate(&request.messages, scanned, &pending_review_pages, run)
                 } else {
                     None
                 };
@@ -1074,17 +1078,33 @@ impl ContextCompiler {
     }
 }
 // Keep the recent window intact when possible. Under actual envelope pressure,
-// archive even medium recent diagnostics before dropping the whole next turn.
-// A fixed 16 KiB floor strands several individually smaller check failures.
+// archive any observation whose encoded archive link is smaller. A fixed size
+// floor strands many individually small diagnostics; long scoped archive IDs
+// can also make archiving unprofitable even for a relatively large observation.
 // Scan oldest first; full, authenticated observations remain available to page.
 // User instructions, assistant continuations and tool pair identities stay whole.
 fn capacity_candidate(
     messages: &[Message],
     start: usize,
     pending_review_pages: &std::collections::BTreeSet<String>,
+    run: &str,
 ) -> Option<usize> {
     (start..messages.len()).find(|&index| {
-        matches!(&messages[index], Message::ToolResult { call_id, content, .. } if content.len() > 2048 && !pending_review_pages.contains(call_id))
+        let Message::ToolResult {
+            call_id, content, ..
+        } = &messages[index]
+        else {
+            return false;
+        };
+        if pending_review_pages.contains(call_id) {
+            return false;
+        }
+        let replacement = placeholder(&observation(run, call_id, content));
+        let mut before = ByteCount(0);
+        let mut after = ByteCount(0);
+        serde_json::to_writer(&mut before, content).is_ok()
+            && serde_json::to_writer(&mut after, &replacement).is_ok()
+            && before.0 > after.0
     })
 }
 
