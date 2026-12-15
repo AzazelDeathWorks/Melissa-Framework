@@ -10,6 +10,13 @@ mod runtime;
 pub use runtime::docker_host;
 
 pub const EXECUTION_CONTRACT: &str = "linux.docker.readonly-tmpfs/v1";
+/// Distributor-selected SDK identity, embedded in the executable. Model and
+/// runtime environment input cannot change it; request validation still
+/// requires an exact immutable image ID.
+pub const SDK_IMAGE: &str = match option_env!("MELISSA_BUILD_SDK_IMAGE") {
+    Some(image) => image,
+    None => "sha256:fd18bccfbb336754152a58054354bcea114919c38c07ab40a25ced856f613c1e",
+};
 const MAX_CAPTURE: u64 = 64 * 1024 * 1024;
 // Input admission is independent of captured output. Worker disk limits remain
 // authoritative; these are physical transport ceilings, never truncation.

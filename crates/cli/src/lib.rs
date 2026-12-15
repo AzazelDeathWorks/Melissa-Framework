@@ -2,7 +2,7 @@
 //! execute a worker, or replace independent protected acceptance.
 pub mod app;
 pub mod args;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod capabilities_tests;
 pub mod console;
 pub mod context_bridge;
@@ -26,6 +26,7 @@ pub mod project_memory;
 pub mod recipe;
 mod repository_signals;
 pub mod resources;
+mod review_evidence;
 pub mod services;
 pub mod session;
 mod session_ui;

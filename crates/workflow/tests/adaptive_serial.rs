@@ -155,7 +155,17 @@ fn complexity_and_registry_selection_cover_all_classes_and_missing_roles() {
         authorized_cost_micro_usd: None,
     };
     assert_eq!(adaptive::complexity(&signals), Complexity::Simple);
+    signals.repository_files = 100_000;
+    assert_eq!(adaptive::complexity(&signals), Complexity::Simple);
     let c = catalog();
+    assert_eq!(
+        adaptive::specialists(&signals, "debugger", &c).unwrap(),
+        vec![
+            "melissa.code.debugger",
+            "melissa.code.test-engineer",
+            "melissa.code.reviewer"
+        ]
+    );
     assert_eq!(
         adaptive::specialists(&signals, "implementer", &c).unwrap(),
         vec![
@@ -168,6 +178,11 @@ fn complexity_and_registry_selection_cover_all_classes_and_missing_roles() {
     assert_eq!(adaptive::complexity(&signals), Complexity::Moderate);
     signals.architecture_change = true;
     assert_eq!(adaptive::complexity(&signals), Complexity::Complex);
+    assert!(
+        adaptive::specialists(&signals, "debugger", &c)
+            .unwrap()
+            .contains(&"melissa.code.implementer".to_owned())
+    );
     signals.affected_files = 65;
     assert_eq!(adaptive::complexity(&signals), Complexity::LongHorizon);
     signals.high_risk = true;

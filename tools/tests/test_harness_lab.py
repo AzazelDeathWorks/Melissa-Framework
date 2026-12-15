@@ -69,6 +69,18 @@ class HarnessLabTests(unittest.TestCase):
                                                                         "tool_profile": "terminal"}},
                               ["same", "same"])
 
+    def test_agent_strategy_control_freezes_same_model_source_oracle_and_budget(self):
+        self.plan["axis"] = "agent_strategy"
+        (self.root / "baseline.json").unlink()
+        LAB.write(self.root / "baseline.json", {"model": "fixture", "lab_variant": "agent_strategy_off"})
+        frozen = self.freeze()["plan"]
+        self.assertEqual(frozen["axis"], "agent_strategy")
+        self.assertEqual(frozen["campaign_ceiling_micro_usd"], 4000)
+        (self.root / "treatment.json").unlink()
+        LAB.write(self.root / "treatment.json", {"model": "different"})
+        with self.assertRaisesRegex(ValueError, "outside its declared axis"):
+            LAB.freeze(self.root / "plan.json")
+
     def test_source_change_rejected_before_task_execution(self):
         plan = self.freeze()["plan"]
         (self.root / "source/main.py").write_text("different", encoding="utf-8")

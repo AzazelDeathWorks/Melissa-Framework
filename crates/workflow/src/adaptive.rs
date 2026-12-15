@@ -48,7 +48,6 @@ pub fn complexity(s: &Signals) -> Complexity {
     {
         Complexity::Complex
     } else if s.affected_files > 3
-        || s.repository_files > 1000
         || s.compiler_failure
         || s.cross_module_dependencies > 0
         || s.estimated_cost_micro_usd
@@ -83,7 +82,12 @@ pub fn specialists(s: &Signals, primary: &str, catalog: &Catalog) -> Result<Vec<
     if primary != "reviewer" {
         roles.push(primary);
     }
-    if primary == "debugger" {
+    if primary == "debugger"
+        && matches!(
+            class,
+            Complexity::Complex | Complexity::LongHorizon | Complexity::HighRisk
+        )
+    {
         roles.push("implementer");
     }
     if s.high_risk {
@@ -200,6 +204,9 @@ pub struct Ledger {
 pub struct CandidateSummary {
     pub milestone: String,
     pub profile: String,
+    /// Host-owned node capability, not a model claim about changed files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writes_source: bool,
     pub summary: String,
     pub truncated: bool,
     pub claimed_source_version: Option<String>,
@@ -313,6 +320,7 @@ impl Ledger {
                     Some(CandidateSummary {
                         milestone: n.id.clone(),
                         profile: n.profile.clone(),
+                        writes_source: n.effects.contains("workspace.apply_patch_scoped"),
                         summary: text[..end].into(),
                         truncated,
                         claimed_source_version: output

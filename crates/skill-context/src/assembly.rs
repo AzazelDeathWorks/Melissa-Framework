@@ -225,7 +225,11 @@ impl Assembly<'_> {
             (
                 "recent",
                 Section::RecentObservations,
-                json!({"model_requests_at_assembly":store.journal().model_requests(&spec.task_id)?,"current_task_state":task.record.state,"observations":[]}),
+                // Durable request records belong to the host ledger. Copying
+                // every prior request into each specialist's required context
+                // makes a handoff fail as the task grows. The exact live budget
+                // above remains authoritative; this count is metadata only.
+                json!({"model_request_count_at_assembly":store.journal().model_requests(&spec.task_id)?.len(),"request_history":"Full authenticated records remain in the host journal; this count is not request history or acceptance evidence.","current_task_state":task.record.state,"observations":[]}),
                 "host:initial-observations",
             ),
         ] {

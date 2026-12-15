@@ -24,7 +24,7 @@ FROZEN = "melissa.lab-frozen/v1"
 COHORTS = {"small", "repository", "long_horizon", "large_rust"}
 MIN_FULL_COHORTS = {"small": 50, "repository": 50, "long_horizon": 30, "large_rust": 20}
 AXES = {"context_state", "compaction", "repository_index_cache", "project_memory",
-        "adaptive_replanning", "model_routing", "tool_profile", "runtime_revision"}
+        "adaptive_replanning", "agent_strategy", "model_routing", "tool_profile", "runtime_revision"}
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}\Z")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 MIN_FREE_BYTES = 4 * 1024**3

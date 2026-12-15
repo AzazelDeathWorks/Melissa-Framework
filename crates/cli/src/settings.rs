@@ -61,6 +61,9 @@ pub(crate) enum LabVariant {
     RepositoryIndexCacheOff,
     ProjectMemoryOff,
     AdaptiveReplanningOff,
+    /// Explicit same-model laboratory baseline. Protected host acceptance is
+    /// retained; this is never inferred for normal user tasks.
+    AgentStrategyOff,
 }
 impl LabVariant {
     fn is_production(&self) -> bool {

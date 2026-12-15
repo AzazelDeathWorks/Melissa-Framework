@@ -1,5 +1,5 @@
 //! Operator-only continuation review. Old model/provider effects never replay.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests;
 pub mod undo;
 use crate::{

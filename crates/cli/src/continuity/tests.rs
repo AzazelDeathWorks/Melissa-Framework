@@ -26,7 +26,7 @@ fn contract() -> Contract {
     }
 }
 fn create(f: &Fixture, paths: &[&str]) -> (String, LocalStore) {
-    let goal = format!("{} dosyalarını düzelt", paths.join(" "));
+    let goal = format!("implement the requested feature in {}", paths.join(" "));
     let draft = f.root.join(format!("draft-{}.json", nonce().unwrap()));
     let prepared = f.app.prepare(&f.source, &goal, &draft, None).unwrap();
     let value = f
@@ -803,14 +803,19 @@ fn native_empty_directory_inverse_preserves_user_files_and_reopens_evidence() {
     let draft = f.root.join("directory-draft.json");
     let prepared = f
         .app
-        .prepare(&f.source, "main.py düzelt", &draft, None)
+        .prepare(
+            &f.source,
+            "implement the requested feature in main.py",
+            &draft,
+            None,
+        )
         .unwrap();
     // Expand the fixture recipe before task creation and operator approval.
     let base = f
         .app
         .create_project(
             &f.source,
-            "main.py düzelt",
+            "implement the requested feature in main.py",
             crate::conversation::Mode::Develop,
             prepared["preparation"]["adaptive_plan"].clone(),
             contract(),

@@ -390,8 +390,12 @@ impl App {
         excludes: Vec<String>,
         recipe: crate::recipe::Recipe,
     ) -> Result<Value> {
-        let recipe = recipe.with_serial_verification()?;
         let settings = self.settings()?;
+        let recipe = if settings.lab_variant == crate::settings::LabVariant::AgentStrategyOff {
+            recipe.single_agent_control()?
+        } else {
+            recipe.with_serial_verification()?
+        };
         let source_root =
             Repository::open(&absolute(workspace)?, Limits::default(), excludes.clone())?;
         let reject_private = |path: &Path| -> Result {
@@ -575,6 +579,12 @@ impl App {
                 .iter()
                 .map(|s| s.profile.clone())
                 .chain(std::iter::once("melissa.core.independent-qa".into()))
+                .chain(
+                    e.recipe
+                        .project
+                        .as_ref()
+                        .map(|_| "melissa.code.test-engineer".into()),
+                )
                 .chain(e.recipe.domain.as_ref().map(|d| d.kind.profile().into()))
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()

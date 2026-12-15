@@ -18,6 +18,76 @@ use melissa_workflow::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+fn previous_writer(store: &LocalStore, packet: &WorkPacket) -> Result<Option<(String, String)>> {
+    if !matches!(
+        packet.node.profile.as_str(),
+        "melissa.code.reviewer" | "melissa.code.security-reviewer"
+    ) {
+        return Ok(None);
+    }
+    let Some(summary) = packet.specialist_handoff.as_ref().and_then(|handoff| {
+        handoff
+            .candidate_summaries
+            .iter()
+            .rev()
+            .find(|s| s.writes_source)
+    }) else {
+        return Ok(None);
+    };
+    let result: melissa_model_gateway::agent_loop::RunResult =
+        decode(&store.get_artifact(&packet.parent_task.task_id, &summary.native_evidence_ref)?)?;
+    let Some(request) = result.request_ids.last() else {
+        return Ok(None);
+    };
+    let request = store.journal().model_request(request)?;
+    if result.task_id != packet.parent_task.task_id
+        || request.reservation.task_id != packet.parent_task.task_id
+        || request.reservation.profile_id != summary.profile
+    {
+        return Err(Error::Store);
+    }
+    if request.state != melissa_local_store::journal::ModelRequestState::Succeeded {
+        return Ok(None);
+    }
+    Ok(Some((
+        request.reservation.provider_id,
+        request.reservation.model_id,
+    )))
+}
+
+pub(crate) fn review_route(
+    store: &mut LocalStore,
+    packet: &WorkPacket,
+    selected: &Settings,
+) -> Result<serde_json::Value> {
+    let previous = previous_writer(store, packet)?;
+    let relation = match previous.as_ref() {
+        Some((provider, model))
+            if provider != &selected.provider_id || model != &selected.model =>
+        {
+            "different_configured_model"
+        }
+        Some(_) => "same_configured_model",
+        None => "unknown_no_writer_model_evidence",
+    };
+    let value = serde_json::json!({"run":packet.lease.run,"profile":packet.node.profile,"review_model_relation":relation,
+        "independent_correctness_proven":false,"basis":"host request ledger configured provider/model identities; aliases and shared model failures remain possible"});
+    let id = format!("cli:review-route:{}", packet.lease.run);
+    match store.get_artifact(&packet.parent_task.task_id, &id) {
+        Ok(raw) if decode::<serde_json::Value>(&raw)? == value => {}
+        Ok(_) => return Err(Error::Store),
+        Err(StoreError::NotFound(_)) => put(
+            store,
+            &packet.parent_task.task_id,
+            &id,
+            "review-route",
+            &bytes(&value)?,
+        )?,
+        Err(e) => return Err(e.into()),
+    }
+    Ok(value)
+}
+
 impl Settings {
     pub(crate) fn registration(
         &self,
@@ -227,19 +297,23 @@ pub(crate) fn select<'a>(
             candidates.push((id, m, cost));
         }
     }
+    let previous = previous_writer(store, packet)?;
     candidates.sort_by_key(|&(id, m, cost)| {
         let quality = u64::from(1_000_001 - m.measurements.task_success_ppm.map_or(0, |v| v + 1));
         let latency = m.measurements.p95_latency_ms.unwrap_or(u64::MAX);
         if quality_first {
             (
                 quality,
+                u64::from(previous.as_ref().is_some_and(|(provider, model)| {
+                    provider == &m.provider_id && model == &m.model
+                })),
                 u64::from(id != "cli-selected" && m.measurements.task_success_ppm.is_none()),
                 cost,
                 latency,
                 id,
             )
         } else {
-            (cost, latency, quality, 0, id)
+            (cost, latency, quality, 0, 0, id)
         }
     });
     let (id, model, cost) = candidates.into_iter().next().ok_or(Error::Denied(
