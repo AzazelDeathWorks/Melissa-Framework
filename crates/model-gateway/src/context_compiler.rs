@@ -68,6 +68,29 @@ fn store_error(_: StoreError) -> GatewayError {
         "context archive authentication/publication failed",
     )
 }
+// The evidence reader records delivery before the next provider dispatch.
+// Preserve these exact pages until a subsequent assistant response proves that
+// there was a dispatch opportunity. Older pages may then be archived normally.
+fn pending_review_pages(messages: &[Message]) -> std::collections::BTreeSet<String> {
+    messages
+        .iter()
+        .rev()
+        .find_map(|message| {
+            if let Message::Assistant { response } = message {
+                Some(
+                    response
+                        .calls
+                        .iter()
+                        .filter(|call| call.name == "task_evidence_read")
+                        .map(|call| call.id.clone())
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default()
+}
 pub fn history_prefix(run: &str) -> String {
     format!("context-history:{run}:")
 }
@@ -401,6 +424,7 @@ impl ContextCompiler {
             );
         } else {
             let call_names = call_names(&request.messages);
+            let pending_review_pages = pending_review_pages(&request.messages);
             let hot = request.messages.len().saturating_sub(policy.hot_messages);
             let cold = request.messages.len().saturating_sub(policy.warm_messages);
             let mut latest = std::collections::BTreeMap::new();
@@ -416,6 +440,9 @@ impl ContextCompiler {
                 else {
                     continue;
                 };
+                if pending_review_pages.contains(call_id) {
+                    continue;
+                }
                 if call_names.get(call_id).is_some_and(|n| n == "history_read") && i >= hot {
                     continue;
                 }
@@ -752,6 +779,7 @@ impl ContextCompiler {
             return (messages.to_vec(), vec![]);
         }
         let mut records = Vec::new();
+        let pending_review_pages = pending_review_pages(messages);
         let working = messages
             .iter()
             .enumerate()
@@ -762,6 +790,7 @@ impl ContextCompiler {
                     is_error,
                 } = message
                     && i < messages.len().saturating_sub(8)
+                    && !pending_review_pages.contains(call_id)
                     && let Some(record) =
                         self.archived
                             .get(&(task.into(), run.into(), call_id.clone()))
@@ -800,6 +829,7 @@ impl ContextCompiler {
         let started = std::time::Instant::now();
         let mut intelligence = self.prepare(request, endpoint, store, task, run, &mut archived)?;
         request.validate_structure()?;
+        let pending_review_pages = pending_review_pages(&request.messages);
         let has_images = request
             .messages
             .iter()
@@ -819,7 +849,7 @@ impl ContextCompiler {
             .saturating_sub(transport.request_limits().max_history_bytes as u64);
         while excess > 0 {
             let candidate = if can_archive {
-                capacity_candidate(&request.messages, scanned)
+                capacity_candidate(&request.messages, scanned, &pending_review_pages)
             } else {
                 None
             };
@@ -976,7 +1006,7 @@ impl ContextCompiler {
             let batch_start = scanned;
             while debt > 0 {
                 let candidate = if can_archive {
-                    capacity_candidate(&request.messages, scanned)
+                    capacity_candidate(&request.messages, scanned, &pending_review_pages)
                 } else {
                     None
                 };
@@ -1027,9 +1057,13 @@ impl ContextCompiler {
 // A fixed 16 KiB floor strands several individually smaller check failures.
 // Scan oldest first; full, authenticated observations remain available to page.
 // User instructions, assistant continuations and tool pair identities stay whole.
-fn capacity_candidate(messages: &[Message], start: usize) -> Option<usize> {
+fn capacity_candidate(
+    messages: &[Message],
+    start: usize,
+    pending_review_pages: &std::collections::BTreeSet<String>,
+) -> Option<usize> {
     (start..messages.len()).find(|&index| {
-        matches!(&messages[index], Message::ToolResult { content, .. } if content.len() > 2048)
+        matches!(&messages[index], Message::ToolResult { call_id, content, .. } if content.len() > 2048 && !pending_review_pages.contains(call_id))
     })
 }
 
