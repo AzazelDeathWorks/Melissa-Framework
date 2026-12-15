@@ -103,7 +103,11 @@ fn mentions(goal: &str, path: &str) -> bool {
     let normalized = goal.replace('\\', "/");
     normalized.match_indices(path).any(|(start, _)| {
         let boundary = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/');
-        normalized[..start].chars().next_back().is_none_or(boundary)
+        let mut prefix = &normalized[..start];
+        while let Some(parent) = prefix.strip_suffix("./") {
+            prefix = parent;
+        }
+        prefix.chars().next_back().is_none_or(boundary)
             && (normalized[start + path.len()..]
                 .chars()
                 .next()
@@ -551,10 +555,15 @@ mod selection_tests {
         assert!(mentions("fix `src/main.py`", "src/main.py"));
         assert!(mentions("fix src/main.py.", "src/main.py"));
         assert!(mentions(r"fix src\main.py", "src/main.py"));
+        assert!(mentions("fix ./src/main.py", "src/main.py"));
+        assert!(mentions(r"fix .\src\main.py", "src/main.py"));
+        assert!(mentions("fix `././src/main.py`", "src/main.py"));
         for goal in [
             "fix xsrc/main.py",
             "fix src/main.py.old",
             "fix dir/src/main.py",
+            "fix ../src/main.py",
+            "fix fake./src/main.py",
         ] {
             assert!(!mentions(goal, "src/main.py"), "{goal}");
         }
@@ -593,6 +602,12 @@ mod selection_tests {
             (2, "fix main.py", "ambiguous_paths", vec![]),
             (3, "fix user", "path_word_inference", vec!["src/user.py"]),
             (4, "review src/user.py", "explicit_paths", vec![]),
+            (
+                5,
+                "fix ./src/user.py",
+                "explicit_paths",
+                vec!["src/user.py"],
+            ),
         ] {
             let result = app
                 .prepare(
