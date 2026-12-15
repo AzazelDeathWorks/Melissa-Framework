@@ -101,21 +101,31 @@ fn test_path(path: &str) -> bool {
 
 fn mentions(goal: &str, path: &str) -> bool {
     let normalized = goal.replace('\\', "/");
-    normalized.match_indices(path).any(|(start, _)| {
-        let boundary = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/');
-        let mut prefix = &normalized[..start];
-        while let Some(parent) = prefix.strip_suffix("./") {
-            prefix = parent;
-        }
-        prefix.chars().next_back().is_none_or(boundary)
-            && (normalized[start + path.len()..]
-                .chars()
-                .next()
-                .is_none_or(boundary)
-                || normalized[start + path.len()..]
-                    .strip_prefix('.')
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace)))
-    })
+    mention_ranges(&normalized, path).next().is_some()
+}
+fn mention_ranges<'a>(
+    goal: &'a str,
+    path: &'a str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    goal.match_indices(path)
+        .filter(move |&(start, _)| {
+            let boundary = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/');
+            let mut prefix = &goal[..start];
+            while let Some(parent) = prefix.strip_suffix("./") {
+                prefix = parent;
+            }
+            prefix.chars().next_back().is_none_or(boundary)
+                && (goal[start + path.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(boundary)
+                    || goal[start + path.len()..]
+                        .strip_prefix('.')
+                        .is_some_and(|tail| {
+                            tail.is_empty() || tail.starts_with(char::is_whitespace)
+                        }))
+        })
+        .map(move |(start, _)| start..start + path.len())
 }
 
 fn named_scope(goal: &str, files: &[melissa_repository::FileVersion]) -> BTreeSet<String> {
@@ -235,12 +245,28 @@ impl App {
             crate::conversation::Mode::Review => ("reviewer", false),
             crate::conversation::Mode::Develop => (role, write),
         };
-        let mut mentioned = snap
+        let mut exact_matches = snap
             .files
             .iter()
             .filter(|f| mentions(goal, &f.path))
-            .map(|f| f.path.clone())
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        // Consume the longest complete paths first. Their internal words are
+        // not separately requested files, even when a path contains spaces.
+        exact_matches.sort_unstable_by_key(|file| std::cmp::Reverse(file.path.len()));
+        let mut remainder = goal.replace('\\', "/");
+        let mut mentioned = BTreeSet::new();
+        for file in exact_matches {
+            let ranges = mention_ranges(&remainder, &file.path).collect::<Vec<_>>();
+            if !ranges.is_empty() {
+                mentioned.insert(file.path.clone());
+            }
+            for range in ranges {
+                // NUL cannot occur in repository paths. Equal byte lengths
+                // preserve subsequent UTF-8 match offsets without concatenation.
+                let mask = "\0".repeat(range.len());
+                remainder.replace_range(range, &mask);
+            }
+        }
         // A bare basename is useful only if it identifies exactly one file.
         // Ambiguous names never authorize every matching directory.
         let mut ambiguous = BTreeSet::new();
@@ -249,7 +275,7 @@ impl App {
         let mut names = std::collections::BTreeMap::<&str, Vec<&str>>::new();
         for file in &snap.files {
             let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-            if !mentioned.contains(name) && mentions(goal, name) {
+            if !mentioned.contains(name) && mentions(&remainder, name) {
                 names.entry(name).or_default().push(&file.path);
             }
         }
@@ -693,6 +719,65 @@ mod selection_tests {
             json!(["main.py", "src/helpers.py"])
         );
         assert_eq!(plan["selection_evidence"]["ambiguous_basenames"], json!([]));
+    }
+    #[test]
+    fn full_paths_with_spaces_do_not_authorize_or_ambiguate_internal_fragments() {
+        let temp = tempfile::Builder::new()
+            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .unwrap();
+        let root = temp.path().join("source");
+        for directory in ["docs", "src", "other"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        std::fs::write(root.join("docs/Release notes.md"), "Release notes\n").unwrap();
+        let home = temp.path().join("home");
+        App::init(&home).unwrap();
+        let app = App::open(&home).unwrap();
+        for (index, other) in ["src/notes.md", "other/notes.md", "notes.md"]
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::write(root.join(other), "unrelated\n").unwrap();
+            let result = app
+                .prepare(
+                    &root,
+                    "fix ./docs/Release notes.md",
+                    &temp.path().join(format!("spaces{index}.json")),
+                    None,
+                )
+                .unwrap();
+            let plan = &result["preparation"]["adaptive_plan"];
+            assert_eq!(
+                plan["scope"]["proposed_writes"],
+                json!(["docs/Release notes.md"])
+            );
+            assert_eq!(plan["selection_evidence"]["ambiguous_basenames"], json!([]));
+            let result = app
+                .prepare(
+                    &root,
+                    "fix docs/Release notes.md and notes.md",
+                    &temp.path().join(format!("separate{index}.json")),
+                    None,
+                )
+                .unwrap();
+            let plan = &result["preparation"]["adaptive_plan"];
+            assert_eq!(
+                plan["scope"]["proposed_writes"],
+                match index {
+                    0 => json!(["docs/Release notes.md", "src/notes.md"]),
+                    1 => json!(["docs/Release notes.md"]),
+                    _ => json!(["docs/Release notes.md", "notes.md"]),
+                }
+            );
+            assert_eq!(
+                plan["selection_evidence"]["ambiguous_basenames"],
+                if index == 1 {
+                    json!(["notes.md"])
+                } else {
+                    json!([])
+                }
+            );
+        }
     }
 }
 
