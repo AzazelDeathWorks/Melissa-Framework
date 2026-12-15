@@ -1227,19 +1227,34 @@ pub(crate) fn native_stop_proven(store: &LocalStore, parent: &str) -> Result<boo
     if !owned.is_subset(&stopped) {
         return Ok(false);
     }
-    let protected_image = |id: &str| {
-        matches!(
-            id,
-            melissa_code_quality::protected::SDK_IMAGE
-                | melissa_code_quality::security::SEMGREP_IMAGE
-        )
-    };
     for child in qa_children(store, parent)? {
+        let artifacts = store.list_artifacts(&child)?;
+        let mut protected_images = BTreeSet::from([
+            melissa_code_quality::protected::SDK_IMAGE.to_owned(),
+            melissa_code_quality::security::SEMGREP_IMAGE.to_owned(),
+        ]);
+        // Stop proof follows the authenticated original launch intent, even
+        // after upgrading to a binary with a different build-pinned SDK.
+        // This does not authorize launching an old image in the new binary.
+        for a in artifacts
+            .iter()
+            .filter(|a| a.logical_type == "quality.protected.intent")
+        {
+            let value: Value = decode(&store.get_artifact(&child, &a.artifact_id)?)?;
+            if let Ok(request) = serde_json::from_value::<
+                melissa_container_executor::ContainerRequest,
+            >(value["request"].clone())
+                && request.validate().is_ok()
+            {
+                protected_images.insert(request.image_id);
+            }
+        }
+        let protected_image = |id: &str| protected_images.contains(id);
         let mut owned = BTreeSet::new();
         let mut stopped = BTreeSet::new();
         let mut intents = 0;
         let mut terminal = 0;
-        for a in store.list_artifacts(&child)? {
+        for a in artifacts {
             if a.logical_type == "cli.domain.intent" {
                 intents += 1;
             } else if a.logical_type == "cli.domain.no_launch" {
@@ -2973,6 +2988,83 @@ mod tests {
         tempfile::tempdir_in(std::fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
     }
     use super::*;
+    #[test]
+    fn retired_sdk_stop_proof_requires_its_original_authenticated_intent() {
+        for matched in [true, false] {
+            let temp = canonical_tempdir();
+            let mut store = LocalStore::open(
+                &temp.path().join("store"),
+                melissa_local_store::StoreKey::from_bytes([68; 32]),
+                Default::default(),
+            )
+            .unwrap();
+            let mut parent: TaskContractV1 = serde_json::from_slice(include_bytes!(
+                "../../../tests/fixtures/code01/wire/task-contract-v1.json"
+            ))
+            .unwrap();
+            parent.task_id = "task:retired-sdk".into();
+            let mut child = parent.clone();
+            child.task_id = "qa:retired-sdk".into();
+            store.journal_mut().create_task(&parent).unwrap();
+            store.journal_mut().create_task(&child).unwrap();
+            put(
+                &mut store,
+                &parent.task_id,
+                "cli:qa-child:retired",
+                "qa.child",
+                &bytes(&json!({"parent_task":parent.task_id,"child_task":child.task_id})).unwrap(),
+            )
+            .unwrap();
+            let old_image = format!("sha256:{}", "7".repeat(64));
+            let request = melissa_container_executor::ContainerRequest {
+                backend: Default::default(),
+                schema_version: "melissa.container-exec/v1".into(),
+                image_id: old_image.clone(),
+                executable: "/usr/bin/python3".into(),
+                argv: vec![],
+                cwd: ".".into(),
+                env: BTreeMap::new(),
+                limits: limits(),
+            };
+            request.validate().unwrap();
+            for (id, kind, value) in [
+                (
+                    "intent",
+                    "quality.protected.intent",
+                    json!({"request":request}),
+                ),
+                (
+                    "cancelled",
+                    "quality.protected.cancelled_before_launch",
+                    json!({
+                        "container_id":null,
+                        "image_id":if matched {old_image} else {format!("sha256:{}", "8".repeat(64))},
+                        "execution_contract":melissa_container_executor::EXECUTION_CONTRACT,
+                        "workload_started":false,"cleanup_confirmed":true,"tree_confirmed_stopped":true
+                    }),
+                ),
+            ] {
+                store
+                    .put_artifact(
+                        &melissa_local_store::ArtifactRequest {
+                            artifact_id: id.into(),
+                            task_id: child.task_id.clone(),
+                            content_type: "application/json".into(),
+                            logical_type: kind.into(),
+                            schema_version: "v1".into(),
+                            retain_until_ms: 0,
+                            legal_hold: true,
+                        },
+                        &bytes(&value).unwrap(),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(
+                native_stop_proven(&store, &parent.task_id).unwrap(),
+                matched
+            );
+        }
+    }
     #[test]
     fn empty_project_scope_never_exposes_mutation_routes() {
         let tools = BTreeSet::from(["fs.read".into(), "fs.patch".into(), "fs.snapshot".into()]);
