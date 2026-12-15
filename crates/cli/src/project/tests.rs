@@ -25,7 +25,9 @@ impl Fixture {
             fs::create_dir_all(&p).unwrap();
             (None, p)
         } else {
-            let t = tempfile::tempdir().unwrap();
+            let t = tempfile::Builder::new()
+                .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+                .unwrap();
             let p = t.path().to_path_buf();
             (Some(t), p)
         };
@@ -62,12 +64,17 @@ impl Fixture {
         let path = self.root.join(format!("draft-{}.json", nonce().unwrap()));
         let preparation = self
             .app
-            .prepare(&self.source, "main.py hatasını düzelt", &path, None)
+            .prepare(
+                &self.source,
+                "implement the requested feature in main.py",
+                &path,
+                None,
+            )
             .unwrap();
         self.app
             .create_project(
                 &self.source,
-                "main.py hatasını düzelt",
+                "implement the requested feature in main.py",
                 Mode::Develop,
                 preparation["preparation"]["adaptive_plan"].clone(),
                 contract,

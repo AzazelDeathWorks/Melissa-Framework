@@ -189,7 +189,9 @@ async fn context_graph_and_budgeted_search_return_current_related_code() {
 }
 impl Fixture {
     fn new(profile: &str) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::Builder::new()
+            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .unwrap();
         let home = temp.path().join("home");
         let source = temp.path().join("source");
         fs::create_dir(&source).unwrap();
@@ -737,6 +739,8 @@ fn prepare_is_source_bound_and_never_invents_acceptance_or_overwrites() {
 #[test]
 fn long_recipe_accepts_more_than_sixteen_steps_and_half_an_hour_but_rejects_overflow() {
     let mut r:Recipe=serde_json::from_value(json!({"schema_version":"melissa.cli-recipe/v1","agents":[{"profile":"melissa.code.implementer","goal":"Fix the program","write":true}],"writable_paths":["main.py"],"protected_paths":[],"language":"python","entry":"main.py","negative_workspace":"C:/negative","checks":[{"id":"one","input":1,"expected":1},{"id":"two","input":2,"expected":2}],"max_cost_micro_usd":5000000,"wall_time_ms":86400000})).unwrap();
+    let negative = tempfile::tempdir().unwrap();
+    r.negative_workspace = negative.path().join("negative");
     r.agents = vec![r.agents[0].clone(); 48];
     assert!(r.validate().is_ok());
     r.wall_time_ms = u64::MAX;
@@ -1329,7 +1333,7 @@ fn adaptive_preparation_inspects_imports_and_selects_readonly_verifiers() {
     assert_eq!(v["preparation"]["ready_to_create"], false);
 }
 #[test]
-fn adaptive_readonly_review_has_independent_source_analysis_without_writes() {
+fn readonly_review_has_one_requested_specialist_without_writes() {
     let f = Fixture::new("melissa.code.implementer");
     let v = f
         .app
@@ -1341,8 +1345,8 @@ fn adaptive_readonly_review_has_independent_source_analysis_without_writes() {
         )
         .unwrap();
     let agents = v["preparation"]["recipe"]["agents"].as_array().unwrap();
-    assert_eq!(agents.len(), 3);
-    assert_eq!(agents[0]["profile"], "melissa.code.repository-analyst");
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["profile"], "melissa.code.reviewer");
     assert!(agents.iter().all(|a| a["write"] == false));
     assert_eq!(
         v["preparation"]["adaptive_plan"]["scope"]["proposed_writes"],

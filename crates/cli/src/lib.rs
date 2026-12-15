@@ -2,7 +2,7 @@
 //! execute a worker, or replace independent protected acceptance.
 pub mod app;
 pub mod args;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod capabilities_tests;
 pub mod console;
 pub mod context_bridge;
