@@ -107,6 +107,29 @@ fn preflight_control_state(stopped: bool, pause: bool, cancel: bool) -> Result<b
     }
     Ok(false)
 }
+fn needs_host_public_suite(
+    required: bool,
+    ledger: Option<&melissa_workflow::adaptive::Ledger>,
+    source: &str,
+) -> Result<bool> {
+    if !required {
+        return Ok(false);
+    }
+    let Some(ledger) = ledger else {
+        return Ok(true);
+    };
+    if ledger
+        .verified_facts
+        .get("successful_check:code_tests")
+        .map(String::as_str)
+        != Some(source)
+    {
+        return Err(Error::Denied(
+            "The current source needs a successful full public suite before protected QA.",
+        ));
+    }
+    Ok(false)
+}
 fn qa(
     store: LocalStore,
     t: &TaskContractV1,
@@ -2548,17 +2571,12 @@ impl App {
             ));
         }
         let verification = crate::verification::Policy::for_recipe(&e.recipe);
-        if verification.require_full_public_suite
-            && lock(scheduler)?
-                .state()
-                .map_err(gw)?
-                .adaptive
-                .as_ref()
-                .is_none_or(|ledger| {
-                    ledger.verified_facts.get("successful_check:code_tests")
-                        != Some(&final_source.snapshot().digest)
-                })
-        {
+        let host_public_suite = needs_host_public_suite(
+            verification.require_full_public_suite,
+            lock(scheduler)?.state().map_err(gw)?.adaptive.as_ref(),
+            &final_source.snapshot().digest,
+        )?;
+        if host_public_suite && (e.recipe.project.is_some() || e.recipe.domain.is_some()) {
             return Err(Error::Denied(
                 "The current source needs a successful full public suite before protected QA.",
             ));
@@ -2694,6 +2712,37 @@ impl App {
             build_program(&mut q, &final_source, repo, &e.recipe, &control.cancel)
         })
         .map_err(|_| Error::Verification("Son doğrulama için güncel aday derlenemedi."))?;
+        // Single-specialist strategies have no adaptive check ledger. Produce
+        // actual source-bound public proof at the host before the private oracle.
+        if host_public_suite {
+            let public = e.recipe.development_suite()?;
+            let mut public_qa = qa_for_suite(
+                store.connect()?,
+                t,
+                e,
+                &format!("public-final-{}", control.session),
+                &final_source.snapshot().digest,
+                public.digest(),
+            )?;
+            let observed = tokio::task::block_in_place(|| {
+                public_qa.verify(
+                    &final_source,
+                    repo,
+                    &program,
+                    &negative,
+                    &public,
+                    &control.cancel,
+                )
+            });
+            mirror_qa(store, &t.task_id, &public_qa)?;
+            let receipt = observed.map_err(|_| {
+                Error::Verification("Son kaynakta tam açık testler geçmedi; özel QA başlatılmadı.")
+            })?;
+            public_qa
+                .validate_receipt(&receipt)
+                .map_err(|_| Error::Verification("Açık test kanıtı doğrulanamadı."))?;
+            layers["broader_regression"] = json!({"status":"PASS","basis":"host full public suite without an adaptive ledger","receipt_digest":digest(&bytes(&receipt)?)});
+        }
         let suite = e.recipe.suite()?;
         let verification = tokio::task::block_in_place(|| {
             q.verify(
@@ -3250,6 +3299,47 @@ mod tests {
             preflight_control_state(true, false, true),
             Err(Error::Conflict(_))
         ));
+    }
+    #[test]
+    fn single_specialist_full_public_policy_requires_real_host_proof_without_a_ledger() {
+        let AdaptiveTest {
+            _temp,
+            tools,
+            scheduler,
+            ..
+        } = adaptive_test(false);
+        for read_only in [false, true] {
+            let mut recipe = tools.execution.recipe.clone();
+            recipe.agents.truncate(1);
+            recipe.agents[0].write = !read_only;
+            recipe
+                .writable_paths
+                .extend(["a.py".into(), "b.py".into(), "c.py".into()]);
+            let recipe = if read_only {
+                recipe.with_serial_verification().unwrap()
+            } else {
+                recipe.single_agent_control().unwrap()
+            };
+            let policy = crate::verification::Policy::for_recipe(&recipe);
+            assert!(policy.require_full_public_suite);
+            let mut e = tools.execution.clone();
+            e.recipe = recipe;
+            assert_eq!(
+                plan(&tools.root_contract, &e).unwrap().mode,
+                Mode::SingleAgent
+            );
+            assert!(
+                needs_host_public_suite(policy.require_full_public_suite, None, "source").unwrap()
+            );
+        }
+        let mut ledger = scheduler.lock().unwrap().state().unwrap().adaptive.unwrap();
+        assert!(needs_host_public_suite(true, Some(&ledger), "source").is_err());
+        ledger
+            .verified_facts
+            .insert("successful_check:code_tests".into(), "source".into());
+        assert!(!needs_host_public_suite(true, Some(&ledger), "source").unwrap());
+        assert!(needs_host_public_suite(true, Some(&ledger), "changed-source").is_err());
+        assert!(!needs_host_public_suite(false, None, "source").unwrap());
     }
     #[test]
     fn immutable_qa_child_binds_new_source_and_evidence_mirroring_is_idempotent() {
