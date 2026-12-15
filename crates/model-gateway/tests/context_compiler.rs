@@ -1244,6 +1244,83 @@ fn registered_fixture_counters_are_protocol_bound_and_unknown_images_are_explici
 }
 
 #[test]
+fn medium_recent_diagnostics_are_recoverable_under_capacity_pressure() {
+    for protocol in [
+        Protocol::OpenAiChatCompletions,
+        Protocol::OpenAiResponses,
+        Protocol::AnthropicMessages,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, task, profile) = setup(dir.path());
+        let mut request = request(protocol, 3);
+        request.max_output_tokens = 1024;
+        for message in &mut request.messages {
+            if let Message::ToolResult {
+                content, is_error, ..
+            } = message
+            {
+                *content = "compiler diagnostic ü\n".repeat(350);
+                *is_error = true;
+            }
+        }
+        let original = request.clone();
+        let (_, report) = intelligent()
+            .compile(
+                &mut request,
+                &HttpTransport::new(true).unwrap(),
+                &endpoint(protocol),
+                20_000,
+                &mut store,
+                &task,
+                "medium-diagnostics",
+                vec![],
+            )
+            .unwrap();
+        assert_eq!(report.reserved_output_tokens, 1024);
+        assert!(report.conservative_input_units + report.reserved_output_tokens <= 20_000);
+        assert!(!report.archived.is_empty());
+        for (before, after) in original.messages.iter().zip(&request.messages) {
+            if let Message::ToolResult { is_error, .. } = after {
+                assert!(*is_error);
+            } else {
+                assert_eq!(before, after);
+            }
+        }
+        for record in report.archived {
+            let page = read_history(
+                &store,
+                &ToolContext {
+                    task_id: task.clone(),
+                    profile_id: profile.clone(),
+                    run_id: "medium-diagnostics".into(),
+                    request_id: "request".into(),
+                    invocation_id: "history-page".into(),
+                    attempt_id: "history-page:attempt".into(),
+                    generation: 1,
+                },
+                &json!({"artifact_ref":record.artifact_ref,"start_byte":0,"max_bytes":16384})
+                    .to_string(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let payload: Value = serde_json::from_str(&page.content).unwrap();
+            let expected = original
+                .messages
+                .iter()
+                .find_map(|message| match message {
+                    Message::ToolResult {
+                        call_id, content, ..
+                    } if call_id == &record.call_id => Some(content),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(payload["content"].as_str(), Some(expected.as_str()));
+        }
+        assert!(store.journal().model_requests(&task).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn oversized_recent_tool_results_are_paged_without_reducing_output_capacity() {
     let dir = tempfile::tempdir().unwrap();
     let (mut store, task, profile) = setup(dir.path());

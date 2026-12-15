@@ -805,13 +805,6 @@ impl ContextCompiler {
             .iter()
             .any(|m| matches!(m, Message::UserImages { .. } | Message::ToolImages { .. }));
         let can_archive = request.tools.iter().any(|t| t.name == "history_read");
-        let protected_start =
-            request
-                .messages
-                .len()
-                .saturating_sub(self.intelligence.as_ref().map_or(8, |p| {
-                    p.hot_messages + usize::from(self.turn_state.is_some())
-                }));
         let has_opaque = request.messages.iter().any(
             |m| matches!(m, Message::Assistant { response } if !response.continuation.is_empty()),
         );
@@ -826,7 +819,7 @@ impl ContextCompiler {
             .saturating_sub(transport.request_limits().max_history_bytes as u64);
         while excess > 0 {
             let candidate = if can_archive {
-                capacity_candidate(&request.messages, scanned, protected_start)
+                capacity_candidate(&request.messages, scanned)
             } else {
                 None
             };
@@ -983,7 +976,7 @@ impl ContextCompiler {
             let batch_start = scanned;
             while debt > 0 {
                 let candidate = if can_archive {
-                    capacity_candidate(&request.messages, scanned, protected_start)
+                    capacity_candidate(&request.messages, scanned)
                 } else {
                     None
                 };
@@ -1030,16 +1023,13 @@ impl ContextCompiler {
     }
 }
 // Keep the recent window intact when possible. Under actual envelope pressure,
-// bulky recent tool output is preferable to dropping the whole next turn.
+// archive even medium recent diagnostics before dropping the whole next turn.
+// A fixed 16 KiB floor strands several individually smaller check failures.
+// Scan oldest first; full, authenticated observations remain available to page.
 // User instructions, assistant continuations and tool pair identities stay whole.
-fn capacity_candidate(messages: &[Message], start: usize, protected_start: usize) -> Option<usize> {
+fn capacity_candidate(messages: &[Message], start: usize) -> Option<usize> {
     (start..messages.len()).find(|&index| {
-        let threshold = if index < protected_start {
-            2048
-        } else {
-            16 * 1024
-        };
-        matches!(&messages[index], Message::ToolResult { content, .. } if content.len() > threshold)
+        matches!(&messages[index], Message::ToolResult { content, .. } if content.len() > 2048)
     })
 }
 
