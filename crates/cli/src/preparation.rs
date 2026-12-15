@@ -245,45 +245,42 @@ impl App {
             crate::conversation::Mode::Review => ("reviewer", false),
             crate::conversation::Mode::Develop => (role, write),
         };
-        let mut exact_matches = snap
-            .files
-            .iter()
-            .filter(|f| mentions(goal, &f.path))
-            .collect::<Vec<_>>();
-        // Consume the longest complete paths first. Their internal words are
-        // not separately requested files, even when a path contains spaces.
-        exact_matches.sort_unstable_by_key(|file| std::cmp::Reverse(file.path.len()));
+        let mut names = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
+        for file in &snap.files {
+            for name in [
+                file.path.as_str(),
+                file.path.rsplit('/').next().unwrap_or(&file.path),
+            ] {
+                if mentions(goal, name) {
+                    names.entry(name).or_default().insert(&file.path);
+                }
+            }
+        }
+        // Full paths and unique basenames use the same longest-span rule, so
+        // whitespace inside either cannot turn a suffix into another request.
+        let mut names = names.into_iter().collect::<Vec<_>>();
+        names.sort_unstable_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(b.0)));
         let mut remainder = goal.replace('\\', "/");
         let mut mentioned = BTreeSet::new();
-        for file in exact_matches {
-            let ranges = mention_ranges(&remainder, &file.path).collect::<Vec<_>>();
-            if !ranges.is_empty() {
-                mentioned.insert(file.path.clone());
+        let mut ambiguous = BTreeSet::new();
+        for (name, paths) in names {
+            let ranges = mention_ranges(&remainder, name).collect::<Vec<_>>();
+            if ranges.is_empty() {
+                continue;
+            }
+            // An exact root path retains precedence over basename aliases.
+            if paths.contains(name) {
+                mentioned.insert(name.to_owned());
+            } else if paths.len() == 1 {
+                mentioned.insert((*paths.first().unwrap()).to_owned());
+            } else {
+                ambiguous.insert(name.to_owned());
             }
             for range in ranges {
                 // NUL cannot occur in repository paths. Equal byte lengths
                 // preserve subsequent UTF-8 match offsets without concatenation.
                 let mask = "\0".repeat(range.len());
                 remainder.replace_range(range, &mask);
-            }
-        }
-        // A bare basename is useful only if it identifies exactly one file.
-        // Ambiguous names never authorize every matching directory.
-        let mut ambiguous = BTreeSet::new();
-        // Resolve every separately named basename even alongside exact paths.
-        // Exact repository-root paths retain precedence over basename lookup.
-        let mut names = std::collections::BTreeMap::<&str, Vec<&str>>::new();
-        for file in &snap.files {
-            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-            if !mentioned.contains(name) && mentions(&remainder, name) {
-                names.entry(name).or_default().push(&file.path);
-            }
-        }
-        for (name, paths) in names {
-            if paths.len() == 1 {
-                mentioned.insert(paths[0].to_owned());
-            } else {
-                ambiguous.insert(name.to_owned());
             }
         }
         let scope_basis = if !mentioned.is_empty() {
@@ -752,6 +749,20 @@ mod selection_tests {
                 json!(["docs/Release notes.md"])
             );
             assert_eq!(plan["selection_evidence"]["ambiguous_basenames"], json!([]));
+            let bare = app
+                .prepare(
+                    &root,
+                    "fix Release notes.md",
+                    &temp.path().join(format!("bare{index}.json")),
+                    None,
+                )
+                .unwrap();
+            let bare = &bare["preparation"]["adaptive_plan"];
+            assert_eq!(
+                bare["scope"]["proposed_writes"],
+                json!(["docs/Release notes.md"])
+            );
+            assert_eq!(bare["selection_evidence"]["ambiguous_basenames"], json!([]));
             let result = app
                 .prepare(
                     &root,
