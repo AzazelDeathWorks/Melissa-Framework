@@ -26,7 +26,11 @@ impl Fixture {
             (None, p)
         } else {
             let t = tempfile::Builder::new()
-                .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+                .tempdir_in(if cfg!(unix) {
+                    std::env::temp_dir().canonicalize().unwrap()
+                } else {
+                    std::env::temp_dir()
+                })
                 .unwrap();
             let p = t.path().to_path_buf();
             (Some(t), p)

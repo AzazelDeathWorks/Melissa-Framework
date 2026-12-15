@@ -190,7 +190,11 @@ async fn context_graph_and_budgeted_search_return_current_related_code() {
 impl Fixture {
     fn new(profile: &str) -> Self {
         let temp = tempfile::Builder::new()
-            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .tempdir_in(if cfg!(unix) {
+                std::env::temp_dir().canonicalize().unwrap()
+            } else {
+                std::env::temp_dir()
+            })
             .unwrap();
         let home = temp.path().join("home");
         let source = temp.path().join("source");

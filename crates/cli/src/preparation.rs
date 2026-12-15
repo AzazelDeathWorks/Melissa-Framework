@@ -720,7 +720,11 @@ mod selection_tests {
     #[test]
     fn full_paths_with_spaces_do_not_authorize_or_ambiguate_internal_fragments() {
         let temp = tempfile::Builder::new()
-            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+            .tempdir_in(if cfg!(unix) {
+                std::env::temp_dir().canonicalize().unwrap()
+            } else {
+                std::env::temp_dir()
+            })
             .unwrap();
         let root = temp.path().join("source");
         for directory in ["docs", "src", "other"] {
