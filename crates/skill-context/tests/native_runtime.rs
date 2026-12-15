@@ -1210,6 +1210,113 @@ fn policy_for_assembly() -> GatewayPolicy {
 }
 
 #[test]
+fn specialist_handoff_does_not_embed_the_unbounded_host_request_ledger() {
+    use melissa_local_store::journal::{ModelSettlement, ModelUsage};
+    let dir = tempfile::tempdir().unwrap();
+    let repo = fixture_repo(dir.path());
+    let mut s = store(&dir.path().join("store"), 10_000_000);
+    let pin = skill("debug-root-cause");
+    let registry = load_packages(&root(), std::slice::from_ref(&pin)).unwrap();
+    let catalog = Catalog::load_definitions(&root()).unwrap();
+    let profile = &catalog.profiles[PROFILE];
+    let policy = SkillPolicy {
+        epoch: "assembly".into(),
+        reviewed: BTreeSet::from([pin.content_digest.clone()]),
+        publishers: BTreeSet::from(["melissa-local-development".into()]),
+        revoked: BTreeSet::new(),
+        tools: profile.tool_ids.iter().cloned().collect(),
+        capabilities: profile
+            .authority
+            .capability_ceiling
+            .iter()
+            .cloned()
+            .collect(),
+        allow_helpers: true,
+    };
+    let assembly = Assembly {
+        namespace: common::namespace(),
+        resource_id: "workspace:code07",
+        pins: vec![pin],
+        registry: &registry,
+        policy: &policy,
+        catalog: &catalog,
+        repo: &repo,
+        context_tokens: 131072,
+    };
+    let bounded_spec = |run: &str| {
+        let mut spec = spec(run);
+        spec.max_output_tokens = 4096;
+        spec
+    };
+    let first = assembly
+        .bind(&mut s, &bounded_spec("first-specialist"), &[])
+        .unwrap();
+    for i in 0..80 {
+        let now = 100 + i * 2;
+        let version = s.journal().task(TASK).unwrap().record.version;
+        let reservation = ModelReservation {
+            schema_version: "melissa.model-reservation/v1".into(),
+            request_id: format!("prior-{i}"),
+            task_id: TASK.into(),
+            profile_id: PROFILE.into(),
+            provider_id: RESOURCE.into(),
+            model_id: "fixture-model".into(),
+            request_digest: cdigest(b"prior input"),
+            pricing_digest: None,
+            reserved_input_tokens: 1,
+            reserved_output_tokens: 1,
+            reserved_cost_micro_usd: 1,
+            created_at_unix_ms: now,
+        };
+        let record = s
+            .journal_mut()
+            .reserve_model_request(&reservation, version)
+            .unwrap();
+        s.journal_mut()
+            .finish_model_request(
+                &reservation.request_id,
+                record.version,
+                &ModelSettlement {
+                    state: ModelRequestState::NeverDispatched,
+                    usage: ModelUsage {
+                        input_tokens: Some(0),
+                        output_tokens: Some(0),
+                        cached_input_tokens: Some(0),
+                        cost_micro_usd: Some(0),
+                    },
+                    receipt_digest: Some(cdigest(b"transport was not entered")),
+                    reason: Some("host proved transport was never entered".into()),
+                    completed_at_unix_ms: now + 1,
+                },
+            )
+            .unwrap();
+    }
+    let records = s.journal().model_requests(TASK).unwrap();
+    let last = assembly
+        .bind(&mut s, &bounded_spec("next-specialist"), &[])
+        .unwrap();
+    assert!(last.user_message.len() < first.user_message.len() + 2048);
+    assert_eq!(s.journal().model_requests(TASK).unwrap(), records);
+    assert_eq!(records.len(), 80);
+    let envelope: Value = serde_json::from_str(&last.user_message).unwrap();
+    let recent = envelope["context_sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|section| section["section"] == "recent_observations")
+        .unwrap();
+    let recent: Value = serde_json::from_str(recent["content"].as_str().unwrap()).unwrap();
+    assert_eq!(recent["model_request_count_at_assembly"], 80);
+    assert_eq!(
+        assembly
+            .bind(&mut s, &bounded_spec("next-specialist"), &[])
+            .unwrap()
+            .user_message,
+        last.user_message
+    );
+}
+
+#[test]
 fn production_signature_gate_and_evaluation_cache_recheck_live_revocation() {
     let dir = tempfile::tempdir().unwrap();
     let repo = fixture_repo(dir.path());
