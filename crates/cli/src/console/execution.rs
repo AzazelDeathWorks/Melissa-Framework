@@ -19,7 +19,7 @@ pub(crate) fn prepare(ui: &mut Ui, app: &App, c: &mut Conversation) -> Result<Op
         .clone()
         .ok_or(Error::Usage("Önce konuşmada çalışma önerisini hazırla."))?;
     let repo = melissa_repository::Repository::open(c.workspace()?, Default::default(), vec![])?;
-    let source = repo.snapshot(&AtomicBool::new(false))?;
+    let source = repo.snapshot_metadata(&AtomicBool::new(false))?;
     if source.digest != proposal.source_digest {
         return Err(Error::Conflict(
             "Planın ardından proje değişmiş. İsteği yeniden değerlendir; eski kapsam uygulanmadı.",
@@ -77,7 +77,7 @@ pub(crate) fn prepare(ui: &mut Ui, app: &App, c: &mut Conversation) -> Result<Op
     let value = create_task(app, c)?;
     let id = value["task_id"].as_str().ok_or(Error::Store)?.to_owned();
     // Show the final contract before approval, not merely the model's proposal.
-    ui.print("Bu onay yalnız gösterilen dosyalara ve komutlara bağlıdır. Teknik kapsamı da inceleyebilirsin.")?;
+    ui.print("Bu onay ayrı çalışma kopyasında geçerlidir. Ana proje için doğrulama sonrasında ikinci bir onay istenir.")?;
     let approved = loop {
         match ui.choose(
             "Çalışmayı başlat",
@@ -96,6 +96,7 @@ pub(crate) fn prepare(ui: &mut Ui, app: &App, c: &mut Conversation) -> Result<Op
         }
     };
     if !approved {
+        app.cancel(&id)?;
         c.last_task = Some(id);
         c.save(app)?;
         return Ok(None);
@@ -122,7 +123,7 @@ pub(crate) fn create_task(app: &App, c: &Conversation) -> Result<serde_json::Val
         .clone()
         .ok_or(Error::Usage("Çalışma önerisi gerekli."))?;
     let repo = melissa_repository::Repository::open(c.workspace()?, Default::default(), vec![])?;
-    if repo.snapshot(&AtomicBool::new(false))?.digest != proposal.source_digest {
+    if repo.snapshot_metadata(&AtomicBool::new(false))?.digest != proposal.source_digest {
         return Err(Error::Conflict("Planın kaynağı değişti; yeniden incele."));
     }
     let environment = app.project_environment(c.workspace()?)?;
@@ -136,7 +137,8 @@ pub(crate) fn create_task(app: &App, c: &Conversation) -> Result<serde_json::Val
     let dir = app.home.join("session-plans");
     fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.json", nonce()?));
-    let prepared = app.prepare_mode(c.workspace()?, &proposal.goal, &path, None, Mode::Develop)?;
+    let copy = crate::staging::WorkingCopy::capture(app, c.workspace()?, &proposal.source_digest)?;
+    let prepared = app.prepare_mode(copy.path(), &proposal.goal, &path, None, Mode::Develop)?;
     let mut plan = prepared["preparation"]["adaptive_plan"].clone();
     plan["scope"]["proposed_writes"] = json!(proposal.paths);
     plan["write_intent"] = json!(!proposal.paths.is_empty());
@@ -151,15 +153,17 @@ pub(crate) fn create_task(app: &App, c: &Conversation) -> Result<serde_json::Val
             ))?,
         None => i64::MAX as u64,
     };
-    let value = app.create_project(
-        c.workspace()?,
+    let value = app.create_bound_project(
+        copy.path(),
         &proposal.goal,
         Mode::Develop,
         plan,
         contract,
         budget,
         86_400_000,
+        Some(copy.origin.clone()),
     )?;
+    copy.persist();
     let id = value["task_id"].as_str().ok_or(Error::Store)?;
     let mut offset = 0;
     while offset < proposal.summary.len() {
@@ -183,6 +187,9 @@ pub(crate) fn undo(ui: &mut Ui, app: &App, c: &Conversation) -> Result {
         .last_task
         .as_ref()
         .ok_or(Error::Usage("Bu konuşmada uygulanmış görev yok."))?;
+    if !app.stage_status(id)?.is_null() {
+        return publish(ui, app, c, "undo");
+    }
     let changes = crate::continuity::undo::changes(app, id)?;
     let receipts = changes["receipts"]
         .as_array()
@@ -312,6 +319,37 @@ pub(crate) fn undo(ui: &mut Ui, app: &App, c: &Conversation) -> Result {
     {
         let digest = preview["review_digest"].as_str().ok_or(Error::Store)?;
         ui.print(&crate::display::human(&app.undo(id, request, digest)?)?)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn publish(ui: &mut Ui, app: &App, c: &Conversation, op: &str) -> Result {
+    let id = c
+        .last_task
+        .as_deref()
+        .ok_or(Error::Usage("Önce bir çalışma başlat."))?;
+    let review = app.stage_preview(id, op)?;
+    if review["origin"] != json!(c.workspace()?) || c.plan || c.pending.is_some() {
+        return Err(Error::Conflict(
+            "Görev ile etkin proje veya konuşma durumu eşleşmiyor.",
+        ));
+    }
+    let raw = serde_json::to_string_pretty(&review).map_err(|_| Error::Store)?;
+    ui.view("Ana proje · değişiklik incelemesi", &raw)?;
+    let prompt = if op == "apply" {
+        "Değişiklikleri ana projeye aktar"
+    } else {
+        "Ana projeye aktarılan değişiklikleri geri al"
+    };
+    if ui.choose(
+        "Çok dosyalı işlemler kısmen tamamlanabilir.",
+        &["Vazgeç".into(), prompt.into()],
+    )? == Some(1)
+    {
+        let digest = review["review_digest"].as_str().ok_or(Error::Store)?;
+        let _lock = c.lock_current(app)?;
+        app.stage_commit(id, op, digest)?;
+        ui.print("Ana proje dosyaları doğrulandı.")?;
     }
     Ok(())
 }

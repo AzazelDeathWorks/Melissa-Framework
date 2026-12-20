@@ -16,7 +16,6 @@ use melissa_repository::{
 use std::{
     fs,
     path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -40,15 +39,8 @@ fn fixture(operation: RepositoryRead) -> (tempfile::TempDir, RepositoryReadDispa
             vec!["add", "--all"],
             vec!["commit", "--quiet", "-m", "owned fixture"],
         ] {
-            let o = Command::new("C:/Program Files/Git/mingw64/bin/git.exe")
-                .env_clear()
-                .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "NUL")
-                .env("GIT_CONFIG_SYSTEM", "NUL")
+            let o = support::fixture_git()
                 .args([
-                    "-c",
-                    "core.hooksPath=NUL",
                     "-c",
                     "commit.gpgsign=false",
                     "-c",

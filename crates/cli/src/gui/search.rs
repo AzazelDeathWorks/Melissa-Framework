@@ -15,12 +15,8 @@ const MAX_RESULTS: usize = 40;
 #[derive(Default)]
 pub(super) struct Index {
     files: BTreeMap<String, IndexedFileVersion>,
-    docs: BTreeMap<String, Document>,
-}
-
-struct Document {
-    raw: String,
-    folded: String,
+    // One compact search representation, independent of the original bytes.
+    docs: BTreeMap<String, Box<str>>,
 }
 
 fn fold(s: &str) -> String {
@@ -84,13 +80,14 @@ impl Index {
             if !bytes.contains(&0)
                 && let Ok(raw) = String::from_utf8(bytes)
             {
-                self.docs.insert(
-                    path,
-                    Document {
-                        folded: fold(&raw),
-                        raw,
-                    },
-                );
+                let folded = if raw.is_ascii() {
+                    let mut text = raw;
+                    text.make_ascii_lowercase();
+                    text
+                } else {
+                    fold(&raw)
+                };
+                self.docs.insert(path, folded.into_boxed_str());
             }
         }
         self.files = scan.files;
@@ -106,31 +103,58 @@ impl Index {
         };
         for (path, doc) in &self.docs {
             let mut matched = false;
-            if doc.folded.contains(&terms[0]) {
-                for (n, line) in doc.folded.lines().enumerate() {
+            if doc.contains(&terms[0]) {
+                for (n, line) in doc.lines().enumerate() {
                     if let Some(rank) = score(line, &phrase, &terms) {
                         add(rank, path, n + 1);
                         matched = true;
                     }
                 }
             }
-            if !matched && !doc.raw.is_empty() && score(&fold(path), &phrase, &terms).is_some() {
+            if !matched && !doc.is_empty() && score(&fold(path), &phrase, &terms).is_some() {
                 add(1, path, 1);
             }
         }
-        let mut hits = Vec::with_capacity(best.len());
-        for (Reverse(rank), path, line) in best {
-            let original = self.docs[path].raw.lines().nth(line - 1).unwrap_or("");
-            let excerpt: String = original.trim().chars().take(240).collect();
-            hits.push(json!({
-                "path":path, "line":line, "digest":self.files[path].version.digest,
-                "excerpt":excerpt, "path_only":rank == 1,
-            }));
+        // Keep only hits. Reopen each matching file once and check its
+        // identity and content before returning any original text.
+        let mut hits = vec![Value::Null; best.len()];
+        let mut wanted: BTreeMap<&str, BTreeMap<usize, (usize, u8)>> = BTreeMap::new();
+        for (position, (Reverse(rank), path, line)) in best.into_iter().enumerate() {
+            wanted
+                .entry(path.as_str())
+                .or_default()
+                .insert(line, (position, rank));
         }
+        for (path, mut lines) in wanted {
+            let (version, raw) = repo.read(path)?;
+            if version != self.files[path].version {
+                return Err(Error::Conflict(
+                    "Arama sırasında dosya değişti. Yeniden ara.",
+                ));
+            }
+            let text = std::str::from_utf8(&raw).map_err(|_| Error::Repository)?;
+            for (n, original) in text.lines().enumerate() {
+                let line = n + 1;
+                if let Some((position, rank)) = lines.remove(&line) {
+                    let excerpt: String = original.trim().chars().take(240).collect();
+                    hits[position] = json!({
+                        "path":path,"line":line,"digest":version.digest,
+                        "excerpt":excerpt, "path_only":rank==1,
+                    });
+                    if lines.is_empty() {
+                        break;
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                return Err(Error::Conflict("Arama sonucu güncel değil. Yeniden ara."));
+            }
+        }
+        let retained: usize = self.docs.values().map(|text| text.len()).sum();
         Ok(json!({
             "hits":hits, "truncated":truncated,
             "indexed_files":self.docs.len(), "reindexed_files":changed,
-            "snapshot_digest":scan.snapshot.digest
+            "retained_text_bytes":retained,"snapshot_digest":scan.snapshot.digest
         }))
     }
 }
@@ -149,4 +173,31 @@ pub(super) fn context(text: &str, line: usize) -> Result<Value> {
         return Err(Error::Usage("Satır bulunamadı."));
     }
     Ok(json!({"start":start, "line":line, "lines":lines}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compact_index_keeps_one_text_and_returns_ranked_original_excerpts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut index = Index::default();
+        let text = "NOT: İŞLEM\nİŞLEM\nİşlem sürüyor\n";
+        let ascii = "TEST A\nTEST B\n";
+        std::fs::write(root.join("ornek.txt"), text).unwrap();
+        std::fs::write(root.join("test.txt"), ascii).unwrap();
+        let view = index.search(&root, "işlem").unwrap();
+        assert_eq!(view["retained_text_bytes"], fold(text).len() + ascii.len());
+        assert_eq!(view["hits"][0]["line"], 2);
+        assert_eq!(view["hits"][0]["excerpt"], "İŞLEM");
+        assert_eq!(view["hits"][1]["excerpt"], "NOT: İŞLEM");
+        let second = index.search(&root, "test").unwrap();
+        assert_eq!(second["reindexed_files"], 0);
+        assert_eq!(second["hits"][1]["excerpt"], "TEST B");
+        std::fs::remove_file(root.join("ornek.txt")).unwrap();
+        let third = index.search(&root, "işlem").unwrap();
+        assert_eq!(third["retained_text_bytes"], ascii.len());
+        assert_eq!(third["hits"], json!([]));
+    }
 }

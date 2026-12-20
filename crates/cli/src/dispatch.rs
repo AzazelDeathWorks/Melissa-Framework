@@ -122,6 +122,17 @@ pub async fn run(options: &args::Options) -> Result<Value> {
             digest,
             label,
         } => match action.as_str() {
+            "stage-status" => app.stage_status(id),
+            "stage-preview" => app.stage_preview(id, "apply"),
+            "stage-undo-preview" => app.stage_preview(id, "undo"),
+            "stage-cleanup-preview" => app.stage_preview(id, "cleanup"),
+            "stage-apply" | "stage-undo" | "stage-cleanup" => app.stage_commit(
+                id,
+                action.trim_start_matches("stage-"),
+                digest
+                    .as_deref()
+                    .ok_or(crate::Error::Usage("Onay özeti gerekli."))?,
+            ),
             "continuity" | "checkpoints" => app.continuity(id),
             "changes" => crate::continuity::undo::changes(&app, id),
             "checkpoint" => app.checkpoint(id, label.as_ref().unwrap()),

@@ -9,6 +9,10 @@ pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("/new", "Önceki kaydı koruyarak yeni konuşma"),
     ("/resume", "Kayıtlı konuşmaya dön"),
     ("/diff", "Değişiklikleri incele"),
+    (
+        "/publish",
+        "Doğrulanmış kopyayı incele ve ana projeye aktar",
+    ),
     ("/undo", "Seçilen değişikliği kontrollü geri al"),
     ("/compact", "Özgün geçmişi koruyarak bağlamı özetle"),
     ("/search", "Konuşmada ara"),

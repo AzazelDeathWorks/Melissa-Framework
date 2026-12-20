@@ -202,7 +202,7 @@ impl Conversation {
         self.save_locked(app)
     }
 
-    fn lock_current(&self, app: &App) -> Result<fs::File> {
+    pub(crate) fn lock_current(&self, app: &App) -> Result<fs::File> {
         let lock = session_lock(app, self)?;
         if self.directory(app).join("state.enc").exists()
             && load(app, &self.id)?.revision != self.revision
@@ -488,7 +488,7 @@ fn dispatch(
         .map_err(|_| Error::Store)?
         .validate(&args)
         .map_err(|_| Error::Usage("Araç girdisi şemayla uyuşmuyor."))?;
-    repo.validate_snapshot(snapshot, cancel)?;
+    repo.validate_metadata(snapshot, cancel)?;
     match name {
         "last_task_status" => {
             let id = c
@@ -911,7 +911,7 @@ pub(crate) async fn turn(
                 if repository.is_none() {
                     let repo = Repository::open(c.workspace()?, Default::default(), vec![])?;
                     app.require_separate_workspace(&repo)?;
-                    let snapshot = repo.snapshot(&cancel)?;
+                    let snapshot = repo.snapshot_metadata(&cancel)?;
                     repository = Some((repo, snapshot));
                 }
                 let (repository, snapshot) = repository.as_ref().ok_or(Error::Store)?;

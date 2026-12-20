@@ -1108,3 +1108,12 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
 .source-line b { color: var(--text-muted); font-weight: 400; min-width: 3ch; text-align: right; }
 .source-line.match { background: var(--accent-soft); color: #dad5ff; }
 .source-line code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.stage-card { overflow-wrap: anywhere; }
+.stage-path { display: block; margin-top: 6px; color: var(--text-secondary); font-size: 11px; }
+.stage-file { padding: 12px 0; border-top: 1px solid var(--border); }
+.stage-file strong { display: block; margin-bottom: 8px; font: 600 12px var(--font-mono); }
+.stage-file pre { margin: 4px 0 8px; padding: 10px; font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.stage-before { background: var(--danger-soft); border-left: 2px solid var(--danger); }
+.stage-after { background: var(--emerald-soft); border-left: 2px solid var(--emerald); }
+.stage-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

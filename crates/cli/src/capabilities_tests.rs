@@ -265,6 +265,7 @@ impl Fixture {
                 .unwrap();
         }
         let workspace = Workspace {
+            origin: None,
             schema_version: "melissa.cli-workspace/v1".into(),
             root: source.to_str().unwrap().into(),
             limits: Limits::default(),

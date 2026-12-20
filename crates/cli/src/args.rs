@@ -631,14 +631,29 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
                         recipe: required(&mut f, "--recipe")?.into(),
                     }
                 }
-                "continuity" | "checkpoints" | "checkpoint" | "changes" | "undo-preview"
-                | "undo" | "adopt-preview" | "adopt-source" => {
+                "continuity"
+                | "checkpoints"
+                | "checkpoint"
+                | "changes"
+                | "undo-preview"
+                | "undo"
+                | "adopt-preview"
+                | "adopt-source"
+                | "stage-status"
+                | "stage-preview"
+                | "stage-apply"
+                | "stage-undo-preview"
+                | "stage-undo"
+                | "stage-cleanup-preview"
+                | "stage-cleanup" => {
                     let id = text(a.next().ok_or(Error::Usage("Görev kimliği gerekli."))?)?;
                     let allowed: &[&str] = match action.as_str() {
                         "checkpoint" => &["--label"],
                         "undo-preview" => &["--request-json"],
                         "undo" => &["--request-json", "--digest"],
-                        "adopt-source" => &["--digest"],
+                        "adopt-source" | "stage-apply" | "stage-undo" | "stage-cleanup" => {
+                            &["--digest"]
+                        }
                         _ => &[],
                     };
                     let mut f = flags(&mut a, allowed)?;
@@ -646,7 +661,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
                     let digest = f.remove("--digest").map(text).transpose()?;
                     let label = f.remove("--label").map(text).transpose()?;
                     if (["undo-preview", "undo"].contains(&action.as_str()) && request.is_none())
-                        || (["undo", "adopt-source"].contains(&action.as_str()) && digest.is_none())
+                        || ([
+                            "undo",
+                            "adopt-source",
+                            "stage-apply",
+                            "stage-undo",
+                            "stage-cleanup",
+                        ]
+                        .contains(&action.as_str())
+                            && digest.is_none())
                         || (action == "checkpoint" && label.is_none())
                     {
                         return Err(Error::Usage(
@@ -821,6 +844,6 @@ pub const VERIFICATION_HELP: &str = "\nProje doğrulama (model/API çağırmaz):
 
 pub const SERVICES_HELP: &str = "\nProje servisleri (model sağlayıcısını çağırmaz):\n  /services [JSON_DOSYASI]  Yeni görevler için servis tercihi\n  melissa --json services configure --workspace PATH --path JSON\n  melissa --json services show --workspace PATH\n  melissa --json services session TASK\n  melissa --json services run TASK --request-json JSON_OPERATION\n  Belgeler: docs/SERVICES_TR.md ve docs/FRONTEND_VERIFY_TR.md. Browser ayarında session canlı preview_ready URL verir. Oturum foreground; JSON komut veya /close, EOF.\n  services baseline-accept TASK --request-json JSON_ACCEPT: yalnız operatörün incelediği checkpoint PNG ve tam review_digest; oturum kapalı olmalı.\n";
 
-pub const CONTINUITY_HELP: &str = "\nUzun görev, checkpoint ve geri alma (model çağırmaz):\n  melissa --json task continuity|checkpoints|changes ID\n  melissa --json task checkpoint ID --label TEXT\n  melissa --json task undo-preview ID --request-json JSON_SELECTION\n  melissa --json task undo ID --request-json JSON_SELECTION --digest REVIEW_DIGEST\n  melissa --json task adopt-preview ID\n  melissa --json task adopt-source ID --digest REVIEW_DIGEST\n  task resume yalnız özgün güvenli kaynak/harcama sınırından devam eder. Değişmiş kaynağı açık inceleme fresh uzman koşularına bağlar. Belgeler: docs/CONTINUITY_TR.md\n";
+pub const CONTINUITY_HELP: &str = "\nUzun görev, checkpoint ve geri alma (model çağırmaz):\n  melissa --json task stage-status|stage-preview|stage-undo-preview|stage-cleanup-preview ID\n  melissa --json task stage-apply|stage-undo|stage-cleanup ID --digest REVIEW_DIGEST\n  melissa --json task continuity|checkpoints|changes ID\n  melissa --json task checkpoint ID --label TEXT\n  melissa --json task undo-preview ID --request-json JSON_SELECTION\n  melissa --json task undo ID --request-json JSON_SELECTION --digest REVIEW_DIGEST\n  melissa --json task adopt-preview ID\n  melissa --json task adopt-source ID --digest REVIEW_DIGEST\n  task resume yalnız özgün güvenli kaynak/harcama sınırından devam eder. Değişmiş kaynağı açık inceleme fresh uzman koşularına bağlar. Belgeler: docs/CONTINUITY_TR.md\n";
 
 pub const OBSERVABILITY_HELP: &str = "\nTanılama ve güvenli bakım (model çağırmaz):\n  melissa --json observe diagnose TASK\n  melissa --json observe support TASK --out NEW_DIRECTORY\n  melissa --json observe otlp TASK [--out NEW_JSON] [--endpoint http://127.0.0.1:4318/v1/traces]\n  melissa --json maintenance disk|retention-preview TASK\n  melissa --json maintenance keygen --out NEW_PRIVATE_KEY_FILE\n  melissa --json maintenance backup TASK --out NEW_ARCHIVE_DIR --key-file PRIVATE_KEY_FILE\n  melissa --json maintenance restore --from ARCHIVE_DIR --out NEW_HOME --key-file PRIVATE_KEY_FILE\n  Temizleme yalnız önizleme; yedek yeni home'a kanıt olarak döner, otomatik resume yok. docs/OBSERVABILITY_TR.md\n";

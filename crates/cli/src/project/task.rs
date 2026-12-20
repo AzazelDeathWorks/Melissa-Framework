@@ -75,9 +75,33 @@ impl App {
         goal: &str,
         mode: Mode,
         plan: Value,
+        contract: Contract,
+        budget: u64,
+        wall_time_ms: u64,
+    ) -> Result<Value> {
+        self.create_bound_project(
+            workspace,
+            goal,
+            mode,
+            plan,
+            contract,
+            budget,
+            wall_time_ms,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_bound_project(
+        &self,
+        workspace: &Path,
+        goal: &str,
+        mode: Mode,
+        plan: Value,
         mut contract: Contract,
         budget: u64,
         wall_time_ms: u64,
+        origin: Option<crate::staging::Origin>,
     ) -> Result<Value> {
         contract.validate()?;
         if mode == Mode::Plan {
@@ -88,7 +112,7 @@ impl App {
             contract.extensions = self.freeze_extensions(&repo, goal)?;
         }
         contract.validate()?;
-        let source = repo.snapshot(&std::sync::atomic::AtomicBool::new(false))?;
+        let source = repo.snapshot_metadata(&std::sync::atomic::AtomicBool::new(false))?;
         if plan["source_digest"].as_str() != Some(source.digest.as_str()) {
             return Err(Error::Conflict(
                 "Plan kaynağı değişti; amacı yeniden hazırla.",
@@ -169,7 +193,7 @@ impl App {
             max_cost_micro_usd: budget,
             wall_time_ms,
         };
-        let value = self.create_execution(workspace, goal, vec![], recipe)?;
+        let value = self.create_bound_execution(workspace, goal, vec![], recipe, origin)?;
         let id = value["task_id"].as_str().ok_or(Error::Store)?;
         self.attach_conversation(id, mode, plan)?;
         self.show(id)
@@ -287,7 +311,7 @@ impl App {
         let workspace = self.workspace(&store, id)?;
         let repo = self.source(&workspace)?;
         if !resumed_validation {
-            repo.validate_snapshot(&workspace.snapshot, &AtomicBool::new(false))?;
+            repo.validate_metadata(&workspace.snapshot, &AtomicBool::new(false))?;
         }
         let command = command.unwrap_or(super::Command {
             executable: "/bin/true".into(),
@@ -409,7 +433,7 @@ impl App {
                 "Proje sürecinin duruşu kanıtlanmadı; eski kayıt korundu.",
             ));
         }
-        let snapshot = repo.snapshot(&AtomicBool::new(false))?;
+        let snapshot = repo.snapshot_metadata(&AtomicBool::new(false))?;
         crate::app::put(
             &mut store,
             id,

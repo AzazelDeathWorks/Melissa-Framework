@@ -104,6 +104,18 @@ impl LocalStore {
         // Blob publication precedes metadata commit. A crash may leave an
         // unreferenced blob; it cannot commit a reference to a partial blob.
         let blob = self.cas.put_prehashed(bytes, &digest)?;
+        let metadata = self.register_artifact(&tx, request, &blob)?;
+        tx.commit()?;
+        publications.fetch_add(1, Ordering::Relaxed);
+        Ok(metadata)
+    }
+
+    fn register_artifact(
+        &self,
+        tx: &Connection,
+        request: &ArtifactRequest,
+        blob: &crate::cas::BlobInfo,
+    ) -> StoreResult<ArtifactMetadata> {
         let now = unix_ms()?;
         let metadata = ArtifactMetadata {
             artifact_id: request.artifact_id.clone(),
@@ -130,9 +142,76 @@ impl LocalStore {
         tx.execute("INSERT INTO artifacts(artifact_id,task_id,digest,content_type,logical_type,schema_version,created_at_ms,retain_until_ms,legal_hold,payload) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![metadata.artifact_id,metadata.task_id,metadata.digest,metadata.content_type,metadata.logical_type,metadata.schema_version,integer(now)?,integer(metadata.retain_until_ms)?,metadata.legal_hold,payload])?;
         tx.execute("INSERT INTO artifact_refs(owner_task_id,owner_kind,owner_id,artifact_id) VALUES(?1,'task',?1,?2)", params![metadata.task_id,metadata.artifact_id])?;
-        tx.commit()?;
-        publications.fetch_add(1, Ordering::Relaxed);
         Ok(metadata)
+    }
+
+    /// Publish a single task's initial files in one metadata transaction.
+    /// Consume one plaintext at a time. Hold the same file guard throughout,
+    /// count unreferenced ciphertext, then re-authenticate the whole inventory
+    /// and all references before commit. A failed transaction may leave only
+    /// unreferenced encrypted objects, subject to the usual GC and quota.
+    pub fn put_artifact_batch<E: From<StoreError>>(
+        &mut self,
+        task_id: &str,
+        items: impl IntoIterator<Item = Result<(ArtifactRequest, Vec<u8>), E>>,
+    ) -> Result<(), E> {
+        let _guard = self.file_guard()?;
+        self.journal.integrity_check()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.journal.conn,
+            TransactionBehavior::Immediate,
+        )
+        .map_err(StoreError::from)?;
+        self.journal.task_on(&tx, task_id)?;
+        let mut known = BTreeMap::new();
+        let mut used = 0u64;
+        for blob in self.publication_inventory()? {
+            used = used
+                .checked_add(blob.stored_bytes)
+                .ok_or_else(|| StoreError::Integrity("CAS inventory overflow".into()))?;
+            known.insert(blob.digest, blob.stored_bytes);
+        }
+        for (index, item) in items.into_iter().enumerate() {
+            let (request, bytes) = item?;
+            request.validate()?;
+            if index >= 100_003 || request.task_id != task_id {
+                return Err(StoreError::Invalid("artifact batch task or item count".into()).into());
+            }
+            if bytes.len() as u64 > self.instance.config.max_blob_bytes {
+                return Err(StoreError::Quota("per-blob plaintext limit".into()).into());
+            }
+            let duplicate: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM artifacts WHERE artifact_id=?1)",
+                    [&request.artifact_id],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)?;
+            if duplicate {
+                return Err(StoreError::Conflict("artifact identity already exists".into()).into());
+            }
+            let digest = digest_for(&bytes);
+            let amount = stored_len_for_plain(bytes.len() as u64)?;
+            if known.insert(digest.clone(), amount).is_none() {
+                used = used
+                    .checked_add(amount)
+                    .ok_or_else(|| StoreError::Quota("CAS byte overflow".into()))?;
+            }
+            if used > self.instance.config.max_cas_bytes {
+                return Err(StoreError::Quota(
+                    "encrypted published CAS bytes, including orphans".into(),
+                )
+                .into());
+            }
+            let blob = self.cas.put_prehashed(&bytes, &digest)?;
+            self.register_artifact(&tx, &request, &blob)?;
+        }
+        self.check_artifact_inventory(Some(&known))?;
+        tx.commit().map_err(StoreError::from)?;
+        self.instance
+            .publications_since_check
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn artifact_metadata(
@@ -339,12 +418,29 @@ impl LocalStore {
     }
 
     pub(crate) fn check_artifact_integrity(&self) -> StoreResult<()> {
+        self.check_artifact_inventory(None)
+    }
+
+    fn check_artifact_inventory(
+        &self,
+        expected: Option<&BTreeMap<String, u64>>,
+    ) -> StoreResult<()> {
         let inventory: BTreeMap<_, _> = self
             .cas
             .list()?
             .into_iter()
             .map(|blob| (blob.digest.clone(), blob))
             .collect();
+        if let Some(known) = expected
+            && (inventory.len() != known.len()
+                || inventory
+                    .iter()
+                    .any(|(key, blob)| known.get(key) != Some(&blob.stored_bytes)))
+        {
+            return Err(StoreError::Integrity(
+                "CAS changed during artifact batch".into(),
+            ));
+        }
         let mut statement = self
             .journal
             .conn

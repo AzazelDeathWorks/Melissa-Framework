@@ -4078,6 +4078,7 @@ mod tests {
         let root = _temp.path().join("source");
         let snapshot = tools.repo.snapshot(&AtomicBool::new(false)).unwrap();
         let workspace = Workspace {
+            origin: None,
             schema_version: "melissa.cli-workspace/v1".into(),
             root: root.to_str().unwrap().into(),
             limits: Limits::default(),

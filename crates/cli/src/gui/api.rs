@@ -78,6 +78,8 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("POST", "/api/execution/answer") => execution_answer(ctx, req).await,
         ("POST", "/api/execution/steer") => execution_steer(ctx, req).await,
         ("POST", "/api/execution/scope/approve") => execution_scope_approve(ctx, req).await,
+        ("POST", "/api/stage/preview") => stage_review(ctx, req, false).await,
+        ("POST", "/api/stage/commit") => stage_review(ctx, req, true).await,
         ("GET", "/api/diff") => get_diff(ctx, req).await,
         ("GET", "/api/undo/changes") => undo_changes(ctx, req).await,
         ("POST", "/api/undo/preview") => undo_preview(ctx, req).await,
@@ -1195,6 +1197,7 @@ async fn execution_prepare(ctx: Arc<SharedGui>, req: Request) -> Response {
         "task_id": task_id,
         "conversation_id": conversation_id,
         "workspace": ws,
+        "separate_copy": value["separate_copy"],
         "approved_models": value["execution_plan"]["approved_models"],
         "approval": value["approval"],
         "summary": proposal.summary,
@@ -1580,6 +1583,59 @@ async fn execution_scope_approve(ctx: Arc<SharedGui>, req: Request) -> Response 
     }
 }
 
+async fn stage_review(ctx: Arc<SharedGui>, req: Request, commit: bool) -> Response {
+    let body = match req.json_body() {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let guard = ctx.state.lock().await;
+    let result = (|| -> Result<Value> {
+        let app = console::open_app(&guard.home)?;
+        let conv = guard
+            .conversation
+            .as_ref()
+            .ok_or(Error::Conflict("Önce konuşmayı aç."))?;
+        let task = body["task_id"]
+            .as_str()
+            .ok_or(Error::Usage("Görev kimliği gerekli."))?;
+        let op = body["operation"]
+            .as_str()
+            .ok_or(Error::Usage("İşlem gerekli."))?;
+        if guard.active_job.is_some()
+            || conv.plan
+            || conv.pending.is_some()
+            || (conv.pending_review.is_some() && op != "cleanup")
+            || body["conversation_id"] != conv.id
+            || conv.last_task.as_deref() != Some(task)
+            || guard.workspace.as_deref() != Some(conv.workspace()?)
+        {
+            return Err(Error::Conflict(
+                "Görev veya etkin konuşma değişti. Yeniden incele.",
+            ));
+        }
+        let _lock = conv.lock_current(&app)?;
+        let expected = if commit {
+            Some(
+                body["review_digest"]
+                    .as_str()
+                    .ok_or(Error::Usage("İnceleme özeti gerekli."))?,
+            )
+        } else {
+            None
+        };
+        app.stage_request(task, op, expected, Some(conv.workspace()?))
+    })();
+    drop(guard);
+    match result {
+        Ok(value) => {
+            if commit {
+                ctx.emit("state_changed", json!({"reason":"stage_committed"}));
+            }
+            Response::ok(value)
+        }
+        Err(err) => Response::from_cli_error(err),
+    }
+}
 async fn get_diff(ctx: Arc<SharedGui>, req: Request) -> Response {
     let guard = ctx.state.lock().await;
     let app = match console::open_app(&guard.home) {
@@ -1593,7 +1649,15 @@ async fn get_diff(ctx: Arc<SharedGui>, req: Request) -> Response {
             .and_then(|c| c.last_task.clone())
     });
 
-    let task_diff = task_id.as_deref().and_then(|id| app.diff(id).ok());
+    let stage = task_id
+        .as_deref()
+        .and_then(|id| app.stage_status(id).ok())
+        .filter(|value| !value.is_null());
+    let task_diff = if stage.is_none() {
+        task_id.as_deref().and_then(|id| app.diff(id).ok())
+    } else {
+        None
+    };
 
     let mut git_diff = None;
     let mut git_status = None;
@@ -1645,7 +1709,7 @@ async fn get_diff(ctx: Arc<SharedGui>, req: Request) -> Response {
                 if out.status.success() {
                     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
                     if text.len() > 256 * 1024 {
-                        text.truncate(256 * 1024);
+                        text.truncate(text.floor_char_boundary(256 * 1024));
                         text.push_str(
                             "
 ... [çıktı 256 KiB ile sınırlandı]
@@ -1661,6 +1725,7 @@ async fn get_diff(ctx: Arc<SharedGui>, req: Request) -> Response {
     Response::ok(json!({
         "task_id": task_id,
         "task_diff": task_diff,
+        "stage": stage,
         "workspace_git_status": git_status,
         "workspace_git_diff": git_diff,
     }))
@@ -1681,6 +1746,9 @@ async fn undo_changes(ctx: Arc<SharedGui>, req: Request) -> Response {
     let Some(id) = task_id else {
         return Response::ok(json!({ "task_id": null, "receipts": [] }));
     };
+    if app.stage_status(&id).is_ok_and(|s| !s.is_null()) {
+        return Response::ok(json!({"task_id":id,"receipts":[]}));
+    }
     match crate::continuity::undo::changes(&app, &id) {
         Ok(v) => Response::ok(v),
         Err(e) => Response::from_cli_error(e),

@@ -19,7 +19,7 @@ Tarayıcının otomatik açılmasını istemiyorsanız `gui` sonrasına `--no-op
 1. **Proje dosyaları** bölümünü açın. “ARALIK” yazıp Ara düğmesine basın. Dosya adını seçin. İkinci satır vurgulanır. Bu işlem için API anahtarı ve model gerekmez.
 2. **Görevler** bölümünden terminalde oluşturduğunuz kayıtları inceleyin. Etkin çalışma klasörüyle görev klasörünü karşılaştırın. Aynı veri dizinindeki diğer projelerin görevleri de listelenebilir.
 3. **Ayarlar** içinden kendi yerel sunucunuzu veya sağlayıcınızı seçin. Yerel kullanımda yalnız cihazınıza bağlı adresi, sunucunun desteklediği protokolü, model adını ve gerçek sınırları girin. Model çağrısına ayrıca izin verin. Seçtiğiniz uzak sağlayıcı, sohbet ve izinli bağlamı alabilir.
-4. **Plan** kipinde inceleme başlatın. Uygulama öncesinde proje yolunu, dosyaları, komutları ve görev kimliğini inceleyin. Bilinmeyen fiyat, eksik ortam veya güncelliğini yitirmiş kaynak işlemi durdurabilir. İlk yazmadan önce tüm adımları ayrı kopyada tutan akış henüz doğrulanmadı. Yazma denemelerinde yalnızca atılabilir proje kopyaları kullanın.
+4. **Plan** kipinde inceleme başlatın. Uygulama öncesinde proje yolunu, dosyaları, komutları ve görev kimliğini inceleyin. Bilinmeyen fiyat, eksik ortam veya güncelliğini yitirmiş kaynak işlemi durdurabilir. Plan kipinde yazma kapalıdır. İzin verdiğiniz dosyaları ve kontrolleri uygulamak için normal sohbete dönün. Geliştirme sürümünü önce atılabilir bir projede deneyin.
 
 Aynı deneme alanına ikinci bir terminalden bir görev ekleyebilirsiniz. Görevler panelinde Yenile düğmesini kullanın.
 
@@ -28,6 +28,28 @@ Aynı deneme alanına ikinci bir terminalden bir görev ekleyebilirsiniz. Görev
   --workspace "$HOME/Melissa-Deneme" --goal "Tarih filtresini incele" \
   --profile melissa.code.implementer
 ```
+
+## Değişiklikleri uygulama ve geri alma
+
+1. Studio veya etkileşimli terminal sohbetinde öneriyi açın. İlk onay, modelin ve gösterilen kontrollerin ayrı kopyada çalışmasına izin verir. Ücretli bir sağlayıcı seçiliyse onaylanan bütçe geçerlidir. Yalnız kaynak politikasının izin verdiği dosyalar kopyalanır. Kopya veri dizininin yanında rastgele isimli bir klasörde tutulur.
+2. Görev tamamlanıp proje kontrolleri geçince **Değişiklik** sekmesinde **Aktarımı incele** düğmesine basın. Her dosyanın önceki ve yeni metnini, ana proje yolunu ve silinecek dosyaları kontrol edin. **Onayla ve projeye aktar** düğmesi özgün proje dosyalarını günceller. Vazgeçmek yalnızca incelemeyi kapatır.
+3. Aynı sekmeden **Geri almayı incele** ile ters değişikliği kontrol edin ve gerekirse onaylayın. Uygulama ve geri alma için ayrı onaylar gerekir. Ana projeye sonradan yaptığınız düzenleme görünür dosyalardan herhangi birini değiştirirse eski işlem durur.
+4. **Kopyayı temizle** ile çalışma klasörünü, dosya sayısını ve boyutunu kontrol edin. Aktarılmamış işler kaybolabilir. Onaydan sonra yalnız kayıtla eşleşen kopya kaldırılır. Başlangıç dosyaları ve işlem kanıtları şifreli görev geçmişinde kaldığı için başarılı aktarım sonrasında geri alma kullanılabilir. Kullanıcı tarafından eklenmiş dosya, gizli dosya veya bağlantı varsa klasörü elle inceleyin.
+5. Çok dosyalı işlemler kısmen tamamlanabilir. Durum `reconcile` ise değişiklikleri ve işlem kayıtlarını inceleyin. Otomatik tekrar kapalıdır. Onaylı aynı isteğin yeniden gönderilmesi ikinci kez yazma yapmaz.
+
+Etkileşimli terminalde `/apply` çalışma önerisini açar. `/publish` ana projeye yerel aktarımı, `/undo` bu aktarımı geri almayı sağlar. Uzak depoya gönderim yapılmaz. Daha eski bir görev için aşağıdaki komutlarda `TASK` yerine görev kimliğini, `DIGEST` yerine ilgili önizlemenin `review_digest` alanını yazın. Aynı `--home` değerini kullanın.
+
+```sh
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-status TASK
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-preview TASK
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-apply TASK --digest DIGEST
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-undo-preview TASK
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-undo TASK --digest DIGEST
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-cleanup-preview TASK
+./melissa --home "$HOME/.melissa-studio-deneme" --json task stage-cleanup TASK --digest DIGEST
+```
+
+**Sınırlar** · Bu sürümde en fazla 128 UTF-8 metin dosyası ve toplam 1 MiB önceki ve yeni içerik incelenebilir. Yeni dosyanın üst klasörü ana projede mevcut olmalıdır. İzin değişiklikleri, boş dizinler ve ikili dosyalar aktarılmaz. Ayrı kopya bir dosya sınırı sağlar. Sanal makine güvenliği ayrıca sınanmalıdır. Gelişmiş `task new --recipe` ve doğrudan proje yürütme komutları kendi çalışma klasörlerini kullanmayı sürdürür. Onlarda atılabilir bir kopya seçin.
 
 ## Model seçimi ve kayıtlar
 

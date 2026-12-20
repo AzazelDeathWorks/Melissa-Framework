@@ -39,6 +39,7 @@
     diffData: null,
     undoChanges: null,
     undoPreview: null,
+    stagePreview: null,
     selectedTaskDetail: null,
     editProviderIndex: null,
     fusionPlanner: null,
@@ -697,16 +698,18 @@
 
   // ---- Right Inspector Tabs ----
   async function loadDiffTab() {
+    if (!state.data) return;
     const el = $("diff-content");
     const request = ++state.diffRequest;
     state.undoRequest++;
+    state.stagePreview = null;
     state.undoPreview = null;
     el.innerHTML = '<div class="muted-xs">Yükleniyor...</div>';
     try {
-      const [diffData, undoData] = await Promise.all([
-        api("GET", "/api/diff"),
-        api("GET", "/api/undo/changes").catch(e => ({ error: e.message })),
-      ]);
+      const diffData = await api("GET", "/api/diff");
+      if (state.diffRequest !== request) return;
+      const undoData = diffData.stage || !diffData.task_id ? null :
+        await api("GET", "/api/undo/changes?task_id=" + encodeURIComponent(diffData.task_id)).catch(e => ({ error: e.message }));
       if (state.diffRequest !== request) return;
       state.diffData = diffData;
       state.undoChanges = undoData;
@@ -737,6 +740,89 @@
     );
   }
 
+  function stageCard(stage) {
+    const apply = stage.step === "apply";
+    const undo = stage.step === "undo";
+    const heading = apply ? "Doğrulanmış çalışma kopyası" : undo ? "Ana projeye aktarıldı" :
+      stage.step === "discarded" ? "Çalışma kopyası temizlendi" :
+      stage.step === "undone" ? "Aktarım geri alındı" : stage.step === "reconcile" ?
+      "Aktarım kesildi. Dosyaları kontrol et." : "Çalışma kopyası · " + stage.state;
+    let html = '<section class="card stage-card"><div class="card-title">' + escapeHtml(heading) +
+      '</div><code class="stage-path">' + escapeHtml(stage.origin) + '</code>';
+    const review = state.stagePreview;
+    if (review?.operation === "cleanup" && review.task_id === stage.task_id) {
+      html += '<p class="muted-sm">Yalnız ayrı çalışma kopyası silinecek. Ana proje ve şifreli geçmiş korunacak.</p>' +
+        '<code class="stage-path">' + escapeHtml(review.copy) + '</code>' +
+        '<p>' + escapeHtml(review.file_count) + ' dosya · ' + escapeHtml(review.bytes) + ' bayt</p>' +
+        (review.unapplied_changes ? '<div class="msg-notice error">Aktarılmamış değişiklikler kaybolacak.</div>' : '') +
+        '<div class="stage-actions"><button class="btn btn-secondary btn-xs" id="stage-cancel">Vazgeç</button>' +
+        '<button class="btn btn-danger btn-xs" id="stage-commit">Kopyayı kalıcı sil</button></div>';
+    } else if (review && review.task_id === stage.task_id && review.operation === stage.step) {
+      html += '<p class="muted-sm">Tüm değişiklikleri incele. Birden fazla dosyada işlem yarıda kalabilir.</p>';
+      for (const change of review.changes) {
+        html += '<div class="stage-file"><strong>' + escapeHtml(change.path) + '</strong>';
+        for (const [side,label] of [["before","Önce"],["after","Sonra"]]) {
+          if (change[side] === null) continue;
+          html += '<div class="muted-xs">' + label + '</div><pre class="stage-' + side + '">' +
+            escapeHtml(change[side]) + '</pre>';
+        }
+        html += "</div>";
+      }
+      html += '<div class="stage-actions"><button class="btn btn-secondary btn-xs" id="stage-cancel">Vazgeç</button>' +
+        '<button class="btn btn-xs ' + (apply ? 'btn-primary' : 'btn-danger') + '" id="stage-commit">' +
+        (apply ? "Onayla ve projeye aktar" : "Onayla ve geri al") + "</button></div>";
+    } else if (apply || undo) {
+      html += '<button class="btn btn-secondary btn-xs mt-10" id="stage-preview">' +
+        (apply ? "Aktarımı incele" : "Geri almayı incele") + "</button>";
+    }
+    if (stage.can_cleanup && !review) {
+      html += ' <button class="btn btn-secondary btn-xs mt-10" id="stage-cleanup">Kopyayı temizle</button>';
+    }
+    return html + "</section>";
+  }
+
+  async function reviewStage(button) {
+    const stage = state.diffData?.stage;
+    if (!stage || button.disabled) return;
+    const request = ++state.undoRequest;
+    const conversation_id = conversationId();
+    const cleanup = button.id === "stage-cleanup" || state.stagePreview?.operation === "cleanup";
+    const body = {conversation_id, task_id: stage.task_id, operation: cleanup ? "cleanup" : stage.step};
+    if (button.id === "stage-cancel") {
+      state.stagePreview = null;
+      return renderDiffTab();
+    }
+    button.disabled = true;
+    try {
+      if (button.id === "stage-commit") {
+        const review = state.stagePreview;
+        if (!review || review.task_id !== body.task_id || review.operation !== body.operation ||
+            review.conversation_id !== conversation_id) throw Error("İnceleme geçersiz. Listeyi yenile.");
+        state.stagePreview = null;
+        $("stage-cancel").disabled = true;
+        state.committingStage = true;
+        const result = await api("POST", "/api/stage/commit", {...body, review_digest: review.review_digest});
+        if (result.replayed) toast("Bu işlem daha önce tamamlandı.");
+        else toast(cleanup ? "Çalışma kopyası temizlendi." : stage.step === "apply" ? "Ana proje güncellendi." : "Aktarım geri alındı.", "success");
+        return loadDiffTab();
+      }
+      const preview = await api("POST", "/api/stage/preview", body);
+      if (request !== state.undoRequest || conversation_id !== conversationId()) return;
+      if (preview.task_id !== body.task_id || preview.operation !== body.operation ||
+          !preview.review_digest || preview.origin !== stage.origin || (cleanup ? !preview.copy : !preview.changes?.length)) {
+        throw Error("İnceleme kaydı eşleşmedi.");
+      }
+      state.stagePreview = {...preview, conversation_id};
+      renderDiffTab();
+    } catch (e) {
+      toast(e.message, "error");
+      if (request === state.undoRequest) loadDiffTab();
+    } finally {
+      state.committingStage = false;
+      button.disabled = false;
+    }
+  }
+
   function renderDiffTab() {
     const el = $("diff-content");
     const d = state.diffData;
@@ -744,7 +830,7 @@
       el.innerHTML = '<div class="muted-xs">Değişiklikleri görmek için Yenile’ye bas.</div>';
       return;
     }
-    let html = "";
+    let html = d.stage ? stageCard(d.stage) : "";
     if (d.task_id && d.task_diff) {
       html +=
         '<div class="card"><div class="card-title">Görev Değişikliği (' + escapeHtml(d.task_id) + ")</div>" +
@@ -1134,6 +1220,7 @@
         '<div class="card"><div class="card-title">Görev ve çalışma klasörü</div><code>' +
         escapeHtml(contract.task_id) + "<br>" + escapeHtml(contract.workspace) +
         '</code><p class="muted-sm">' + escapeHtml(contract.summary || contract.goal) + "</p></div>" +
+        (contract.separate_copy ? '<div class="msg-notice">Ajan ayrı kopyada çalışır. Ana projeye aktarım için Değişiklikler bölümünde ikinci onay gerekir.</div>' : "") +
         '<div class="card"><div class="card-title">İzin Verilen Yazma Dosyaları</div><ul>' + (paths || "<li>Yok (salt okunur)</li>") + "</ul></div>" +
         '<div class="card"><div class="card-title">Doğrulama Komutları</div><ul>' + (checks || "<li>Yok</li>") + "</ul></div>" +
         '<div class="card"><div class="card-title">Onay Özeti (Digest)</div><div class="muted-xs" style="font-family:var(--font-mono);word-break:break-all;">' +
@@ -1479,9 +1566,9 @@
     es.addEventListener("ready", () => {
       $("sse-dot").className = "status-dot connected";
       $("sse-label").textContent = "Yerel sunucu bağlı";
+      const reconnect = state.disconnected;
       state.disconnected = false;
-      refreshBootstrap(true);
-      if (state.activeTab === "diff") loadDiffTab();
+      if (reconnect || !state.started) startView();
     });
 
     es.addEventListener("delta", (e) => {
@@ -1520,7 +1607,7 @@
     es.addEventListener("message", () => refreshBootstrap(true));
     es.addEventListener("state_changed", () => {
       refreshBootstrap(true);
-      if (state.activeTab === "diff") loadDiffTab();
+      if (state.activeTab === "diff" && !state.committingStage) loadDiffTab();
     });
 
     es.onerror = () => {
@@ -2088,6 +2175,8 @@
     };
 
     $("diff-content").onclick = async (e) => {
+      const stageButton = e.target.closest("#stage-preview,#stage-cancel,#stage-commit,#stage-cleanup");
+      if (stageButton) return reviewStage(stageButton);
       const prev = e.target.closest(".undo-preview-btn");
       if (prev) {
         try {
@@ -2242,8 +2331,13 @@
   // ---- Init ----
   bindEvents();
   updateCredInputUI();
+  async function startView() {
+    state.started = true;
+    await refreshBootstrap();
+    if (state.activeTab === "diff") loadDiffTab();
+  }
   connectSSE();
-  refreshBootstrap().then(() => {
-    loadDiffTab();
-  });
+  // Bootstrap once when the event stream is ready. Keep offline diagnostics
+  // available if the stream fails before its initial ready notification.
+  setTimeout(() => { if (!state.started) startView(); }, 1200);
 })();

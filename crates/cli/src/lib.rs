@@ -32,6 +32,7 @@ pub mod services;
 pub mod session;
 mod session_ui;
 pub mod settings;
+pub mod staging;
 mod tool_adapter;
 pub mod views;
 pub type Result<T = ()> = std::result::Result<T, Error>;

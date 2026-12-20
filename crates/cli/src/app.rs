@@ -28,6 +28,8 @@ struct HomeManifest {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Workspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<crate::staging::Origin>,
     pub(crate) schema_version: String,
     pub(crate) root: String,
     pub(crate) limits: Limits,
@@ -48,6 +50,8 @@ struct Approval {
     meaning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     execution_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin_digest: Option<String>,
 }
 pub struct App {
     pub(crate) home: PathBuf,
@@ -212,24 +216,25 @@ pub(crate) fn put(
     kind: &str,
     payload: &[u8],
 ) -> Result {
-    store.put_artifact(
-        &ArtifactRequest {
-            artifact_id: id.into(),
-            task_id: task.into(),
-            content_type: if kind == "source.bytes" {
-                "application/octet-stream"
-            } else {
-                "application/json"
-            }
-            .into(),
-            logical_type: format!("cli.{kind}"),
-            schema_version: "v1".into(),
-            retain_until_ms: 0,
-            legal_hold: true,
-        },
-        payload,
-    )?;
+    store.put_artifact(&artifact_request(task, id, kind), payload)?;
     Ok(())
+}
+
+fn artifact_request(task: &str, id: &str, kind: &str) -> ArtifactRequest {
+    ArtifactRequest {
+        artifact_id: id.into(),
+        task_id: task.into(),
+        content_type: if kind == "source.bytes" {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        }
+        .into(),
+        logical_type: format!("cli.{kind}"),
+        schema_version: "v1".into(),
+        retain_until_ms: 0,
+        legal_hold: true,
+    }
 }
 impl App {
     pub fn init(home: &Path) -> Result<Value> {
@@ -381,7 +386,7 @@ impl App {
         profile: &str,
         excludes: Vec<String>,
     ) -> Result<Value> {
-        self.create_inner(workspace, goal, profile, excludes, None)
+        self.create_inner(workspace, goal, profile, excludes, None, None)
     }
     pub fn create_execution(
         &self,
@@ -389,6 +394,17 @@ impl App {
         goal: &str,
         excludes: Vec<String>,
         recipe: crate::recipe::Recipe,
+    ) -> Result<Value> {
+        self.create_bound_execution(workspace, goal, excludes, recipe, None)
+    }
+
+    pub(crate) fn create_bound_execution(
+        &self,
+        workspace: &Path,
+        goal: &str,
+        excludes: Vec<String>,
+        recipe: crate::recipe::Recipe,
+        origin: Option<crate::staging::Origin>,
     ) -> Result<Value> {
         let settings = self.settings()?;
         let recipe = if settings.lab_variant == crate::settings::LabVariant::AgentStrategyOff {
@@ -489,7 +505,7 @@ impl App {
             negative_files,
             runtime_digest: Some(runtime_digest()?),
         };
-        self.create_inner(workspace, goal, &profile, excludes, Some(execution))
+        self.create_inner(workspace, goal, &profile, excludes, Some(execution), origin)
     }
     pub(crate) fn require_separate_workspace(&self, repo: &Repository) -> Result {
         for p in self.home.ancestors() {
@@ -520,6 +536,7 @@ impl App {
         profile: &str,
         excludes: Vec<String>,
         execution: Option<crate::recipe::Execution>,
+        origin: Option<crate::staging::Origin>,
     ) -> Result<Value> {
         if goal.trim().is_empty() || goal.len() > 16384 || goal.contains('\0') {
             return Err(Error::Usage("Görev amacı boş olamaz ve 16 KiB'ı aşamaz."));
@@ -537,8 +554,11 @@ impl App {
         let limits = Limits::default();
         let repo = Repository::open(&root, limits.clone(), excludes.clone())?;
         self.require_separate_workspace(&repo)?;
-        let frozen =
-            FrozenSource::capture(&repo, &AtomicBool::new(false)).map_err(|_| Error::Repository)?;
+        let cancel = AtomicBool::new(false);
+        let snapshot = repo.snapshot_metadata(&cancel)?;
+        if let Some(binding) = &origin {
+            binding.check(self, &snapshot)?;
+        }
         let id = format!("task_{}", nonce()?);
         let resource = format!("workspace:{}", &id[5..]);
         let auth = format!("authorization:{}", &id[5..]);
@@ -552,7 +572,7 @@ impl App {
             module: Module::Code,
             goal: goal.into(),
             workspace_ref: resource.clone(),
-            input_snapshot_digest: frozen.snapshot().digest.clone(),
+            input_snapshot_digest: snapshot.digest.clone(),
             acceptance_contract_digest: digest(&bytes(&acceptance)?),
             acceptance_criteria: acceptance,
             selected_profile_ids: vec![profile.into()],
@@ -639,43 +659,35 @@ impl App {
         let mut s = LocalStore::open(&dir.join("store"), self.key.clone(), task_store_config())?
             .with_pinned_cas_inventory()?;
         s.journal_mut().create_task(&task)?;
-        let mut files = BTreeMap::new();
-        for f in &frozen.snapshot().files {
-            let artifact = format!("cli:baseline:{}", blake3::hash(f.path.as_bytes()));
-            put(
-                &mut s,
-                &id,
-                &artifact,
-                "source.bytes",
-                frozen.bytes(&f.path).map_err(|_| Error::Repository)?,
-            )?;
-            files.insert(f.path.clone(), artifact);
-        }
+        let files = snapshot
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.path.clone(),
+                    format!("cli:baseline:{}", blake3::hash(f.path.as_bytes())),
+                )
+            })
+            .collect();
         let w = Workspace {
+            origin,
             schema_version: "melissa.cli-workspace/v1".into(),
             root: repo.root_path().to_str().ok_or(Error::Repository)?.into(),
             limits,
             explicit_excludes: excludes,
-            snapshot: frozen.snapshot().clone(),
+            snapshot,
             files,
         };
-        put(&mut s, &id, WORKSPACE, "workspace", &bytes(&w)?)?;
-        if let Some(e) = &execution {
-            put(
-                &mut s,
-                &id,
-                crate::recipe::EXECUTION,
-                "execution",
-                &bytes(e)?,
-            )?;
-        }
         let t = s.transition_task(&id, 0, TaskState::Planned, None)?;
-        let meaning = if execution.is_some() {
+        let meaning = if w.origin.is_some() {
+            "Authorize scoped model work and approved checks on the separate working copy only. Applying the verified changes to the original project requires another explicit review."
+        } else if execution.is_some() {
             "Authorize the displayed recipe, exact source, displayed model settings and approved providers, scoped writable paths, isolated build/protected checks and paid model use within the task budget; final acceptance still requires protected host evidence"
         } else {
             "Acknowledge this frozen source-review plan; no process, model, patch or completion permission is granted"
         };
         let request = Approval {
+            origin_digest: crate::staging::binding(&w)?,
             schema_version: "melissa.cli-approval/v1".into(),
             task_id: id.clone(),
             request_id: format!("review_{}", nonce()?),
@@ -689,12 +701,38 @@ impl App {
                 .map(|e| bytes(e).map(|b| digest(&b)))
                 .transpose()?,
         };
-        put(&mut s, &id, APPROVAL, "approval.request", &bytes(&request)?)?;
-        frozen
-            .current(&repo, &AtomicBool::new(false))
-            .map_err(|_| {
-                Error::Conflict("Kaynak görev hazırlanırken değişti; kayıt korundu, onaylanmadı.")
-            })?;
+        let sources = w.snapshot.files.iter().map(|f| -> Result<_> {
+            let artifact = w.files.get(&f.path).ok_or(Error::Store)?;
+            let (version, content) = repo.read_cancellable(&f.path, &cancel)?;
+            if version != *f {
+                return Err(Error::Conflict(
+                    "Dosya kaydedilirken kaynak değişti. Onay verilmedi.",
+                ));
+            }
+            Ok((artifact_request(&id, artifact, "source.bytes"), content))
+        });
+        let records = [
+            Some((artifact_request(&id, WORKSPACE, "workspace"), bytes(&w)?)),
+            execution
+                .as_ref()
+                .map(|e| {
+                    bytes(e).map(|payload| {
+                        (
+                            artifact_request(&id, crate::recipe::EXECUTION, "execution"),
+                            payload,
+                        )
+                    })
+                })
+                .transpose()?,
+            Some((
+                artifact_request(&id, APPROVAL, "approval.request"),
+                bytes(&request)?,
+            )),
+        ];
+        s.put_artifact_batch(&id, sources.chain(records.into_iter().flatten().map(Ok)))?;
+        repo.validate_metadata(&w.snapshot, &cancel).map_err(|_| {
+            Error::Conflict("Kaynak görev hazırlanırken değişti; kayıt korundu, onaylanmadı.")
+        })?;
         s.transition_task(&id, t.record.version, TaskState::AwaitingApproval, None)?;
         self.show_store(&s, &id)
     }
@@ -703,6 +741,10 @@ impl App {
         let w = self.workspace(s, id)?;
         let request: Approval = decode(&s.get_artifact(id, APPROVAL)?)?;
         let mut value = json!({"command":"task show","task_id":id,"state":t.record.state,"version":t.record.version,"goal":t.contract.goal,"profile":t.contract.selected_profile_ids,"workspace":w.root,"source_digest":t.contract.input_snapshot_digest,"source_files":w.snapshot.files.len(),"excluded_prefixes":w.snapshot.excluded_prefixes,"approval":{"request_id":request.request_id,"digest":digest(&bytes(&request)?),"meaning":request.meaning,"pending":t.record.state==TaskState::AwaitingApproval},"model_budget":s.journal().model_budget(id)?,"task_accepted":t.record.state==TaskState::Completed,"execution_backend":"not_connected_in_first_CLI_slice"});
+        if let Some(origin) = &w.origin {
+            value["project_origin"] = json!(origin.root);
+            value["separate_copy"] = json!(true);
+        }
         if let Some(e) = self.execution(s, id)? {
             value["execution_backend"] = json!(if e.recipe.project.is_some() {
                 "Gateway_workflow_project_environment_checks"
@@ -813,6 +855,7 @@ impl App {
             || request.request_id != request_id
             || digest(&bytes(&request)?) != provided_digest
             || request.contract_digest != digest(&bytes(&t.contract)?)
+            || request.origin_digest != crate::staging::binding(&w)?
             || request.source_digest != t.contract.input_snapshot_digest
             || request.effects != t.contract.allowed_effects
         {
@@ -820,8 +863,11 @@ impl App {
                 "Onay isteği, kapsamı veya görev sürümü eşleşmiyor.",
             ));
         }
+        if let Some(origin) = &w.origin {
+            origin.check(self, &w.snapshot)?;
+        }
         let r = self.source(&w)?;
-        r.validate_snapshot(&w.snapshot, &AtomicBool::new(false))
+        r.validate_metadata(&w.snapshot, &AtomicBool::new(false))
             .map_err(|_| Error::Conflict("Onaydan önce kaynak değişti; eski onay kullanılamaz."))?;
         let execution = self.execution(&s, id)?;
         if request.execution_digest

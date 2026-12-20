@@ -5,7 +5,9 @@ use melissa_cli::{
 use serde_json::json;
 use std::io::{self, IsTerminal};
 
-#[tokio::main]
+// Keep asynchronous host overhead bounded on high-core-count desktops.
+// Long-running native commands continue to use the blocking pool.
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     let mut cli_args = std::env::args_os().skip(1).peekable();
     let parsed =
