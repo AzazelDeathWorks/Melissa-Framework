@@ -341,6 +341,48 @@
           </div>
         </div>
 
+        <details class="card" id="local-setup">
+          <summary class="card-title">Düşük bellekli yerel model</summary>
+          <p>Güvendiğin llama.cpp sunucusunu ve GGUF dosyasını kullan. Bu ekran dosya indirmez ve sunucuyu başlatmaz.</p>
+          <div class="form-grid">
+            <div class="field"><label for="local-kind">Kullanım</label>
+              <select id="local-kind" class="input input-sm">
+                <option value="chat">Sohbet ve alıntı</option>
+                <option value="qwen3">Anlam araması · Qwen3</option>
+                <option value="bge_m3">Anlam araması · BGE-M3</option>
+              </select>
+            </div>
+            <div class="field"><label for="local-alias">Model için seçtiğin ad</label>
+              <input id="local-alias" autocomplete="off" class="input input-sm" maxlength="96" placeholder="yerel-model">
+            </div>
+            <div class="field"><label for="local-port">127.0.0.1 bağlantı noktası</label>
+              <input id="local-port" class="input input-sm" type="number" min="1024" max="65535" value="8080">
+            </div>
+            <div class="field"><label for="local-idle">Uykuya kadar geçen saniye</label>
+              <input id="local-idle" class="input input-sm" type="number" min="2" max="3600" value="30">
+            </div>
+            <div class="field"><label for="local-context">Bağlam kapasitesi</label>
+              <select class="input input-sm" id="local-context">
+                <option value="512">512 · Kısa alıntılar</option>
+                <option value="1024" selected>1.024 token</option>
+                <option value="2048">2.048 token</option>
+                <option value="4096">4.096 token</option>
+                <option value="8192">8.192 token</option>
+              </select>
+            </div>
+          </div>
+          <p id="local-guide">Adı harf veya rakamla başlat. İngilizce harfler, rakamlar, nokta, tire ve alt çizgi kullan.</p>
+          <div id="local-instructions" hidden>
+            <p>İki örnek yolu kendi tam dosya yollarınla değiştir. Komutu Melissa klasöründe ayrı bir terminalde çalıştır.</p>
+            <pre id="local-command" tabindex="0"></pre>
+            <p id="local-info"></p>
+            <div class="agent-actions">
+              <button id="local-copy" class="btn btn-secondary btn-sm">Komutu kopyala</button>
+              <button id="local-fill" class="btn btn-primary btn-sm">Sağlayıcı formunu doldur</button>
+            </div>
+          </div>
+        </details>
+
         <!-- Saved Providers -->
         <div class="card">
           <div class="card-header-row">
@@ -417,8 +459,8 @@
             <div class="field">
               <label>Bağlam / Çıktı Kapasitesi (token)</label>
               <div class="input-row">
-                <input id="f-context" class="input input-sm" type="number" value="128000" min="1024" />
-                <input id="f-output" class="input input-sm" type="number" value="8192" min="256" />
+                <input id="f-context" class="input input-sm" type="number" value="128000" min="512" />
+                <input id="f-output" class="input input-sm" type="number" value="8192" min="128" />
               </div>
             </div>
             <div class="field">

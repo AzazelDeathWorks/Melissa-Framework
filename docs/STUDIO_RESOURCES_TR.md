@@ -122,3 +122,44 @@ Aynı komutlarla üç hizmet başlangıcının ortancası 10,94 ms ve iki saniye
 Önceki 100.000 parça ve 24 MiB proje deneyi bu çalıştırılabilir dosyada bir kez daha geçti. Model çağrısı olmadan 200 hedef alıntı doğrulandı. Cevapsız 40 sorgu boş döndü. Sıcak arama p95 değeri 1,72 ms, tepe bellek 33,0 MiB ve kapattıktan iki saniye sonraki RSS 17,4 MiB oldu. Bunlar tek bir regresyon denemesidir.
 
 [Anlam araması ölçümünde](STUDIO_SEMANTIC_TR.md) aynı anda yalnız bir yerel model çalıştı. Soğuk sorguda model sunucusu zaten hazırdı. Studio ve model ayrı süreçler olarak izlendi. BGE-M3 ile ikinci gruptaki 32 sorgu ve alıntı doğrulamaları boyunca Melissa 110 ms, model sunucusu yaklaşık 12,4 saniye CPU harcadı. Ölçüm dışındaki hassasiyet karşılaştırması ek model çağrıları yapar. Ağ denetimi için BGE-M3 deneyi strace ile ayrıca tekrarlandı. Test uygulaması, model ve Melissa süreçlerinde yalnızca 127.0.0.1 ve ::1 adresleri görüldü. Belge indirme ayrı bir sınamadır.
+
+## Düşük bellekli yerel model denemesi · Linux x86-64
+
+[Başlatıcı ve yeniden üretme komutları](STUDIO_LOCAL_TR.md) · Aynı 0,5 milyar parametreli Qwen2.5-Coder Q4_K_M dosyası, iki hesaplama iş parçacığı ve CPU kullanıldı. Sunucu ve ağırlıklar pakete dahil değildir. Aşağıdaki sonuçlar yalnız bu cihaz ve iş yükü için geçerlidir.
+
+| Süreç ve işlem | Ölçüm |
+| --- | --- |
+| Üç ayrı başlangıçta yerel servis | Ortanca 10,3 MiB RSS, 7,2 ms hazır olma süresi, 3 iş parçacığı |
+| 48 MiB proje görevi | Ortanca 17,4 MiB tepe RSS, 550 ms CPU |
+| 24 MiB proje araması | En yüksek 38,4 MiB RSS |
+| 512 bağlamla bir alıntı sorusu | Ortanca 17,9 MiB servis tepe RSS, 10 ms servis CPU |
+| Aynı sorunun ardından tarayıcı | Ayrı Chromium denemesinde 9 süreç ve toplam 323,8 MiB PSS |
+
+### Bağlam kapasitesinin etkisi
+
+Her bağlam boyutu için üç ayrı sunucu ve profil açıldı. Deneme sırası 4096, 512, 512, 4096, 4096, 512 idi. Bu karşılaştırmada normal llama.cpp komutu kullanıldı. Modele her turda aynı satır, soru ve yönerge gönderildi. Aynı üçüncü satırdaki kod doğrulandı. Sunucunun bildirdiği girdi ve çıktı sayıları 90 ve 10 token oldu.
+
+| Bağlam | Model tepe RSS | Yanıt süresi | Model CPU | Yerel servis tepe RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 4096 | 622,8 MiB | 935 ms | 1720 ms | 17,6 MiB |
+| 512 | 580,1 MiB | 994 ms | 1610 ms | 17,9 MiB |
+
+Küçük bağlamda ortanca model tepe RSS farkı 42,7 MiB. Daha küçük bir bağlam uzun soruyu reddedebilir. Ortamda başka derleme ve test işleri çalışabildiği için hız karşılaştırmaları genellenemez. Token veya ücret tasarrufu bu ölçümden çıkarılamaz.
+
+### Sunucu uykuya geçtiğinde
+
+Ayrı Rust başlatıcı denemesinde iki saniyelik uyku süresi ayarlandı. Her yanıttan dört saniye sonra aynı sunucu süreci ölçüldü. Model ve arama seçimleri sabit tutuldu.
+
+| Model | İlk yanıttan sonra RSS | Boşta RSS aralığı | Uykudan sonraki sorgu sayısı | Uyanma dahil ortanca yanıt |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen2.5-Coder | 580,5 MiB | 65,7–74,8 MiB | 8 | 1766 ms |
+| Qwen3 Embedding | 740,2 MiB | 66,2–73,4 MiB | 2 | 1198 ms |
+| BGE-M3 | 754,6 MiB | 145,8–146,0 MiB | 2 | 1590 ms |
+
+Uyku denemelerinde dış bağlantı yolu bulunmayan ayrı bir ağ ortamı kullanıldı. Sekiz sohbet denemesindeki en uzun yanıt 7174 ms sürdü. Uyanma süresi sunucunun yeniden yükleme, çıkarım ve alıntı doğrulamasını içerir. Model belleği tamamen sıfırlanmaz. Dosya önbelleğindeki sayfalar sistem belleğinde kalabilir. RSS ve PSS toplanarak toplam cihaz maliyeti hesaplanamaz. Sanal makine bu denemelerde çalışmadı.
+
+512 bağlamlı normal sunucu ölçümünde bir soru, yeniden teslim reddi, arama ve tekrar açma boyunca ortanca 15512 bayt geri döngü trafiği kaydedildi. Serviste çekirdeğin bildirdiği depolama okuma ve yazma farkları 0 ve 8192 bayttı. Bir saniye boşta servis CPU süresi 0 ms, model CPU süresi 0 ms oldu. Sıfır değerler sayaç çözünürlüğüne ve işletim sistemi önbelleğine bağlı olabilir.
+
+### Türkçe yanıt kontrolü
+
+18 elle yazılmış örnekte kullanıcı tarafından seçilen satır sabitlendi. 12 cevaplı sorudan 10 tanesinde gösterilen alıntı beklenen ifadeyi içerdi. Tam olarak beklenen kısa ifadeyi döndürenlerin sayısı 6. Cevabı olmayan 6 sorunun tamamında sonuç boş kaldı. Renk ve klavye kısayolu sorularına da doğrulanabilen bir yanıt gelmedi. Daha önce ilgisiz bir satırın seçildiği gözlendiği için tam alıntı ve kaynağa erişim birlikte gösterilir. Sayılar bağımsız kalite veya genel güvenilirlik ölçümü sayılmaz.

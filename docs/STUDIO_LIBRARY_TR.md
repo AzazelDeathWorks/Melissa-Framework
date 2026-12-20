@@ -9,6 +9,8 @@
 5. Bir alıntıyı açın. Kaydedilen kopyanın satırı, başlığı, gözlem zamanı, sürümü, varsa adresi ve BLAKE3 içerik özeti denetlenebilir. Satır numarası HTML'den ayıklanmış metne aittir. **Devamını oku** bir sonraki bölümü getirir.
 6. Sol listeden kaynağı seçin. **Kopyayı değiştir** yeni bir yerel metin alır. **Arşivden sil** kayıtlı kopyayı onayla kaldırır. Özgün dosyaya dokunmaz. Taslak metni kaydetmeden görünüm değiştirmek metni kaybettirir.
 
+Alıntıdan bir yanıt seçmek için [yerel model kılavuzunu](STUDIO_LOCAL_TR.md) izleyin. Her soru için ayrı izin gerekir.
+
 ## Web erişimi
 
 Varsayılan arama ve listeyi yenileme işlemleri internete bağlanmaz. [Anlam araması](STUDIO_SEMANTIC_TR.md) ayrıca izin verildiğinde seçili yerel sunucuyu kullanır. **Kaynak ekle → Web belgesi** tek bir belge için ayrı bir ağ izni ister. Arşivleme hakkına sahip olduğunuz belgeleri seçin. İzin kutusu adres değişince ve her denemede sıfırlanır. **Web kopyasını güncelle** aynı adres için yeniden izin ister. Pencereyi kapatmak gönderilmiş bir isteği iptal etmez.
@@ -63,3 +65,7 @@ CHROMIUM=/usr/bin/chromium node tools/studio-tests/library.cjs
 Tarayıcı testinden önce `npm ci --prefix tools/studio-tests --ignore-scripts` ile sabit Playwright sürümünü kurun. Adres denetimi strace gerektirir. **İsteğe bağlı çevrimiçi deneme** için `STUDIO_FETCH_RUST_BOOK=1 python3 -B tools/studio-tests/library_web.py` komutu yukarıdaki Rust belgesini alır, bir kez günceller ve 12 yerel sorgu dener. Site değiştikçe sonuçlar değişebilir.
 
 Otomatik yazım düzeltmesi, PDF, ZIM, OCR, RSS, ekip arşivi, arşiv yedeğini başka cihaza taşıma ve kaynaklardan yerel cevap üretimi henüz bu akışta yok. [Doğrulama kaydı](STUDIO_PROGRESS_TR.md) ve [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) kapsamı açıklar.
+
+## Alıntı seçimi ve sorgu çeşitleri
+
+“Ürün” ile “Ürünler” gibi bazı Türkçe tekil ve çoğul biçimler birlikte aranır. Tam yazılış sıralamada önceliklidir. Bu işlem yaygın isimlerle ve Türkçe karakter içeren bazı sözcüklerle sınırlıdır. Hata kodları, sayılar, dosya adları ve sürümler için ekler türetilmez. Bir soruya yanıt almak istiyorsanız modeli ve paylaşılacak alıntıyı kendiniz seçin. [Tek seferlik model izninin sınırları](STUDIO_LOCAL_TR.md) her yeni soru için geçerlidir.

@@ -94,9 +94,13 @@ def model():
               binary_sha256=sha(Path(os.environ["MELISSA_BIN"])))
     with tempfile.TemporaryDirectory() as d:
         start=time.perf_counter()
-        with launch([server,"--host","127.0.0.1","--port",str(port),"-m",weights,"--embedding",
+        command=[server,"--host","127.0.0.1","--port",str(port),"-m",weights,"--embedding",
                      "--pooling",pool,"--alias",name,"--offline","--no-ui","-np","1","-t","2",
-                     "-ngl","0","-c",context,"-b",context,"-ub",context],Path(d)) as proc:
+                     "-ngl","0","-c",context,"-b",context,"-ub",context]
+        if os.environ.get("STUDIO_EMBED_SLEEP")=="1":
+            command=[os.environ["MELISSA_BIN"],"local-server","--server",server,"--model",weights,
+                     "--alias",name,"--kind",name,"--context",context,"--idle-seconds","2","--port",str(port)]
+        with launch(command,Path(d)) as proc:
             while time.perf_counter()-start<30:
                 if proc.poll()!=None: raise RuntimeError("Embedding model failed to load")
                 try:

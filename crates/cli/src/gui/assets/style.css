@@ -1072,6 +1072,10 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
   #workspace-label, .brand, #btn-palette { display: none; }
   .topbar-left { flex-shrink: 0; }
   .modal-body .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .modal-body .form-grid :is(.field-span2,.field-checks) { grid-column:1/-1; }
+  .modal-body .form-grid :is(.field,.input-row,.input) { min-width:0; }
+  #modal-settings .card-row { flex-wrap:wrap; gap:8px; }
+  #modal-settings .card-row .field-inline { min-width:0; flex:1 1 100%; }
   .chip-btn { padding: 0 7px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1265,3 +1269,9 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
 #library-no-answer { padding-block:12px; }
 #library-question-form input { min-width:0; }
 #library-panel #library-return { white-space:normal; }
+#local-setup { min-width:0; }
+#local-setup summary { cursor:pointer; color:#d1caff; }
+#local-setup p { line-height:1.55; font-size:12px; margin:10px 0; color:var(--text-secondary); }
+#local-setup [hidden] { display:none; }
+#local-setup .field, #local-setup .input { min-width:0; }
+#local-command { font:12px/1.55 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-canvas); border:1px solid var(--border); padding:12px; border-radius:8px; user-select:all; }

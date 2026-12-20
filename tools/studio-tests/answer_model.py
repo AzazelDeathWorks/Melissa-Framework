@@ -23,15 +23,15 @@ with socket.socket() as sock:
     port=sock.getsockname()[1]
 name="studio-local-test"
 sleep_test=os.environ.get("STUDIO_ANSWER_SLEEP")=="1"
-extra=["--sleep-idle-seconds","2","--no-cache-prompt","--cache-ram","0","--threads-http","2",
-       "--no-agent","--no-ui-mcp-proxy","--log-disable"] if sleep_test else []
-model_env=os.environ.copy()
-if os.environ.get("STUDIO_ANSWER_TRIM")=="1":
-    model_env.update(MALLOC_TRIM_THRESHOLD_="131072",MALLOC_MMAP_THRESHOLD_="131072",MALLOC_ARENA_MAX="2")
+if sleep_test:
+    cmd=[binary,"local-server","--server",server,"--model",weights,"--alias",name,
+         "--kind","chat","--context",str(context),"--idle-seconds","2","--port",str(port)]
+else:
+    cmd=[server,"--offline","--no-ui","--no-slots","--model",weights,"--alias",name,
+         "--host","127.0.0.1","--port",str(port),"-c",str(context),"-t","2","-np","1","-ngl","0"]
+model_env=dict(os.environ,STUDIO_TEST_MARKER="PRIVATE_TEST_MARKER")
 start=time.monotonic()
-with launch([server,"--offline","--no-ui","--no-slots","--model",weights,"--alias",name,
-             "--host","127.0.0.1","--port",str(port),"-c",str(context),"-t","2","-np","1","-ngl","0",*extra],
-             Path.cwd(),env=model_env) as model, studio() as app:
+with launch(cmd,Path.cwd(),env=model_env) as model, studio() as app:
     while True:
         if time.monotonic()-start>45 or model.poll() is not None:
             raise RuntimeError("model unavailable")
@@ -46,6 +46,11 @@ with launch([server,"--offline","--no-ui","--no-slots","--model",weights,"--alia
             conn.close()
         time.sleep(.1)
     report["ready_ms"]=round(1000*(time.monotonic()-start))
+    if sleep_test:
+        root=Path("/proc")/str(model.pid)
+        assert (root/"exe").resolve()==server and b"STUDIO_TEST_MARKER=" not in (root/"environ").read_bytes()
+        report["launcher_replaced"]=True
+        report["test_environment_cleared"]=True
     app.post("settings/provider/save",dict(provider_id="local",model=name,
         base_url=f"http://127.0.0.1:{port}/v1",protocol="openai_chat_completions",
         credential_mode="none",context_tokens=context,max_output_tokens=128,
@@ -89,14 +94,27 @@ with launch([server,"--offline","--no-ui","--no-slots","--model",weights,"--alia
     if sleep_test:
         time.sleep(3)
         report["idle_after_4s"]=dict(melissa=stats(app.process),model=stats(model))
-        start=time.monotonic()
-        second=app.use(op)
-        report["wake_ms"]=round(1000*(time.monotonic()-start))
-        assert second["answer"]==result["answer"] and second["citation"]==result["citation"]
-        report["woken"]=dict(melissa=stats(app.process),model=stats(model))
-        app.view=app.post("library",dict(action="list"))
-        time.sleep(4)
-        report["second_idle"]=dict(melissa=stats(app.process),model=stats(model))
+        repeats=int(os.environ.get("STUDIO_WAKE_CYCLES","1"))
+        assert 1<=repeats<=50
+        report["wake_cycles"]=[]
+        for i in range(repeats):
+            start=time.monotonic()
+            second=app.use(op)
+            ms=round(1000*(time.monotonic()-start))
+            assert second["answer"]==result["answer"] and second["citation"]==result["citation"]
+            assert second["model"]==name and second["model_calls"]==1
+            app.use(op,409)
+            app.view=app.post("library",dict(action="list"))
+            assert not search()["cold"]
+            active=dict(melissa=stats(app.process),model=stats(model))
+            time.sleep(4)
+            idle=dict(melissa=stats(app.process),model=stats(model))
+            assert idle["model"]["VmRSS"]<active["model"]["VmRSS"]/2
+            report["wake_cycles"].append(dict(ms=ms,verified=True,active=active,idle=idle,
+                                               input_tokens=second["input_tokens"],output_tokens=second["output_tokens"]))
+        if cap:=os.environ.get("STUDIO_MODEL_SLEEP_KIB"):
+            for phase in [report["idle_after_4s"]]+[r["idle"] for r in report["wake_cycles"]]:
+                assert phase["model"]["VmRSS"]<=int(cap),phase
     if os.environ.get("STUDIO_ANSWER_BROWSER")=="1":
         # An explicit second authorization from the separate CLI process.
         req.update(operation=op,revision=app.view["revision"])

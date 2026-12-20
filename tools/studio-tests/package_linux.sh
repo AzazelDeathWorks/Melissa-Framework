@@ -7,7 +7,7 @@ bin="${MELISSA_BIN:-target/release/melissa}"
 out="${1:?Provide the output directory}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-archive="$out/Melissa-Studio-Anlam-Linux-x86_64.tar.gz"
+archive="$out/Melissa-Studio-Yerel-Linux-x86_64.tar.gz"
 [[ ! -e "$archive" ]] || { echo "Var olan paket korunuyor." >&2; exit 1; }
 stage="$(mktemp -d "$out/.build-XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
@@ -31,6 +31,7 @@ for path in \
   docs/QUICKSTART_WINDOWS.md \
   docs/REPOSITORY_SCALE_TR.md \
   docs/SERVICES_TR.md \
+  docs/STUDIO_LOCAL_TR.md \
   docs/STUDIO_SEMANTIC_TR.md \
   docs/STUDIO_LIBRARY_TR.md \
   docs/STUDIO_AGENTS_TR.md \
@@ -56,6 +57,7 @@ Oturum adresini paylaşmayın. İlk olarak deneme klasörüne bir metin dosyası
 Sol panelden Kişisel ajanlar > Yeni ajan ile bir arama başlatın.
 Belge ve kod araması için Kaynak arşivi bölümüne ve docs/STUDIO_LIBRARY_TR.md dosyasına bakın.
 İsteğe bağlı yerel anlam araması için docs/STUDIO_SEMANTIC_TR.md dosyasına bakın.
+Düşük bellekli sunucu ve alıntıya soru sormak için docs/STUDIO_LOCAL_TR.md dosyasını inceleyin.
 Yerel model için docs/STUDIO_AGENTS_TR.md içindeki ayarları inceleyin.
 Yazma izinlerini ilk denemede yalnız deneme projesine verin.
 Başlangıç ve sınırlar docs/CLI_DESKTOP_TR.md ve docs/STUDIO_PROGRESS_TR.md içinde açıklanır.

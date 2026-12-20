@@ -287,3 +287,21 @@ async fn a_four_part_address_is_not_a_release_constraint() {
         .unwrap();
     assert_eq!(f.search(&v, "127.0.0.1").await["hits"][0]["line"], 1);
 }
+
+#[tokio::test]
+async fn turkish_number_variants_preserve_exact_identifiers_and_line_locations() {
+    let f = Test::new();
+    let v=f.change(&f.list().await,import("Tanıtım\nÜrünler kraft kâğıda sarılır.\n\nKaynak hazır.\n\nE0037ler\n\nSatırlar doğrulandı.\n\nÜrün hazır.")).await.unwrap();
+    let hits = f.search(&v, "ürün").await;
+    assert_eq!(hits["hits"][0]["line"], 10);
+    assert_eq!(hits["hits"][0]["direct"], true);
+    assert_eq!(hits["hits"][1]["line"], 2);
+    assert_eq!(hits["hits"][1]["direct"], false);
+    let reopened = f.change(&v, open(&hits["hits"][1])).await.unwrap();
+    assert_eq!(reopened["line"], 2);
+    assert!(reopened["text"].as_str().unwrap().starts_with("Ürünler"));
+    assert_eq!(f.search(&v, "kaynaklar").await["hits"][0]["line"], 4);
+    assert_eq!(f.search(&v, "satır").await["hits"][0]["line"], 8);
+    assert_eq!(f.search(&v, "E0037").await["hits"], json!([]));
+    assert_eq!(f.search(&v, "v1.2.3ler").await["hits"], json!([]));
+}

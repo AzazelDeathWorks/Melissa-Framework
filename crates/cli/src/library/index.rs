@@ -307,26 +307,129 @@ fn synonyms(word: &str) -> &'static [&'static str] {
         .copied()
         .unwrap_or_default()
 }
-fn expression(terms: &[String], expand: bool) -> String {
-    terms
-        .iter()
-        .map(|s| {
-            let group = if expand { synonyms(s) } else { &[] };
-            if group.is_empty() {
-                format!("\"{}\"", literal(s))
-            } else {
-                format!(
-                    "({})",
-                    group
-                        .iter()
-                        .map(|t| format!("\"{t}\""))
-                        .collect::<Vec<_>>()
-                        .join(" OR ")
-                )
+// Conservative noun expansion on the query side only. Never stem filenames,
+// codes or versions, and do not turn unrelated English words into stems.
+fn plural_pair(term: &str) -> Option<String> {
+    let root = term
+        .strip_suffix("ler")
+        .or_else(|| term.strip_suffix("lar"))
+        .unwrap_or(term);
+    if !root.chars().all(char::is_alphabetic) || root.chars().count() < 3 {
+        return None;
+    }
+    // Turkish dotted and dotless i share a search key. Prefer the known
+    // suffix for common folded roots where the original vowel was lost.
+    let known = matches!(
+        root,
+        "ayar"
+            | "anahtar"
+            | "dosya"
+            | "hata"
+            | "kaynak"
+            | "komut"
+            | "uygulama"
+            | "parola"
+            | "kullanici"
+            | "kural"
+            | "yol"
+            | "kanal"
+            | "belge"
+            | "izin"
+            | "yedek"
+            | "bilgi"
+            | "paket"
+            | "model"
+            | "satir"
+            | "veri"
+            | "girdi"
+            | "dizin"
+            | "bellek"
+            | "test"
+            | "ileti"
+            | "ekip"
+            | "tanim"
+            | "sunucu"
+            | "istemci"
+            | "proje"
+            | "kilit"
+            | "mesaj"
+            | "cihaz"
+            | "oturum"
+            | "depo"
+            | "liste"
+            | "hizmet"
+            | "kitap"
+            | "etiket"
+            | "sistem"
+            | "alan"
+            | "kart"
+            | "tablo"
+    );
+    if !known && !root.contains(['ç', 'ğ', 'ö', 'ş', 'ü']) {
+        return None;
+    }
+    let last_vowel = root.chars().rev().find(|c| "aeioöuü".contains(*c))?;
+    let suffix = if "aou".contains(last_vowel)
+        || matches!(
+            root,
+            "satir" | "bağlanti" | "bağimlilik" | "kullanici" | "çikti" | "tanim"
+        ) {
+        "lar"
+    } else {
+        "ler"
+    };
+    if root == term {
+        Some(format!("{root}{suffix}"))
+    } else if term.ends_with(suffix) {
+        Some(root.to_owned())
+    } else {
+        None
+    }
+}
+
+fn alternatives(term: &str) -> Vec<String> {
+    let mut variants = vec![term.to_owned()];
+    let form = plural_pair(term);
+    let mut group = synonyms(term);
+    if let Some(other) = form {
+        if group.is_empty() {
+            group = synonyms(&other);
+        }
+        variants.push(other);
+    }
+    for &name in group {
+        if !variants.iter().any(|v| v == name) {
+            variants.push(name.to_owned());
+        }
+    }
+    variants
+}
+fn expression(terms: &[Vec<String>], expand: bool) -> String {
+    let mut out = String::new();
+    for variants in terms {
+        if !out.is_empty() {
+            out.push_str(" AND ");
+        }
+        let group = expand && variants.len() > 1;
+        if group {
+            out.push('(');
+        }
+        for (i, term) in variants.iter().enumerate() {
+            if i > 0 {
+                out.push_str(" OR ");
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" AND ")
+            out.push('"');
+            out.push_str(&literal(term));
+            out.push('"');
+            if !group {
+                break;
+            }
+        }
+        if group {
+            out.push(')');
+        }
+    }
+    out
 }
 
 /// Blank lines delimit short paragraphs. Split long paragraphs at a line
@@ -443,8 +546,9 @@ impl Index {
         terms: &[String],
         semantic: &[(usize, i32)],
     ) -> Result<Vec<Value>> {
-        let exact = expression(terms, false);
-        let expanded = expression(terms, true);
+        let variants: Vec<_> = terms.iter().map(|term| alternatives(term)).collect();
+        let exact = expression(&variants, false);
+        let expanded = expression(&variants, true);
         let mut scores: BTreeMap<usize, (u64, bool)> = BTreeMap::new();
         for (query, weight) in [(&exact, 2), (&expanded, 1)] {
             if weight == 1 && exact == expanded {
@@ -505,7 +609,7 @@ impl Index {
             if !seen.insert((crate::digest(original.trim().as_bytes()), &src.version)) {
                 continue;
             }
-            let (skip, within, quote) = best_excerpt(original, terms);
+            let (skip, within, quote) = best_excerpt(original, &variants);
             let offset = mark.begin as usize + within;
             let mut hit = json!({"id":src.id,"digest":src.digest,"title":src.title,"version":src.version,"url":src.url,
                 "offset":offset,"line":mark.line+skip as u32,"excerpt":quote,"direct":direct,"observed_ms":src.observed_ms});
@@ -524,7 +628,7 @@ impl Index {
 
 // Keep the matched token in view, including matches at the end of a
 // long non-ASCII line. Folded byte offsets cannot index the original.
-fn best_excerpt<'a>(passage: &'a str, terms: &[String]) -> (usize, usize, &'a str) {
+fn best_excerpt<'a>(passage: &'a str, terms: &[Vec<String>]) -> (usize, usize, &'a str) {
     let mut best = None;
     let mut cursor = 0;
     for (n, raw) in passage.split_inclusive('\n').enumerate() {
@@ -538,7 +642,7 @@ fn best_excerpt<'a>(passage: &'a str, terms: &[String]) -> (usize, usize, &'a st
         for token in tokens(line) {
             let t = normalize(token);
             for (i, term) in terms.iter().enumerate() {
-                if term == &t || synonyms(term).contains(&t.as_str()) {
+                if term.contains(&t) {
                     matched |= 1 << i;
                     first.get_or_insert(token.as_ptr() as usize - line.as_ptr() as usize);
                 }

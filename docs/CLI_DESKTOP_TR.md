@@ -2,6 +2,8 @@
 
 Bu sürümde koyu arayüz, Melissa komut satırı uygulamasının içinde gelir. Kullanım için Node.js kurulumu gerekmez. Bir model veya sanal makine imajı paketle gelmez.
 
+[Düşük bellekli yerel modeli başlatma ve alıntıya soru sorma](STUDIO_LOCAL_TR.md) kılavuzu ayrı sunucu kurulumunu ve sınırları açıklar.
+
 ## İlk deneme
 
 Bu Linux x86-64 paketi glibc 2.39 veya daha yeni sürüm ve libgcc_s gerektirir. `getconf GNU_LIBC_VERSION` ile cihazınızdaki sürümü kontrol edin. Deneme arşivini açın. Çıkardığınız klasörde aşağıdaki komutları çalıştırın. İlk denemede boş bir klasör ve ayrı bir Melissa veri dizini kullanıyoruz. Önemli projelerde yazma yetkisi vermeden önce [durum raporunu](STUDIO_PROGRESS_TR.md) okuyun.

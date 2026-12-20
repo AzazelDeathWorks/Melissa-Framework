@@ -7,7 +7,7 @@ set -eu
 export PYTHONDONTWRITEBYTECODE=1
 case "${1:-browser}" in
   browser) export STUDIO_ANSWER_BROWSER=1; set -- python3 -B tools/studio-tests/answer_model.py ;;
-  bench) unset STUDIO_ANSWER_BROWSER; set -- python3 -B tools/studio-tests/answer_bench.py ;;
+  bench) unset STUDIO_ANSWER_BROWSER STUDIO_ANSWER_SLEEP; set -- python3 -B tools/studio-tests/answer_bench.py ;;
   trace) set -- sh tools/studio-tests/trace_local.sh answer ;;
   *) exit 2 ;;
 esac

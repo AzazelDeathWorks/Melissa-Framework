@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 use std::io::{self, IsTerminal};
 
 pub async fn run(options: &args::Options) -> Result<Value> {
+    if let Command::LocalServer(spec) = &options.command {
+        spec.run()?;
+        return Ok(Value::Null);
+    }
     if let Command::UiRequest { workspace, request } = &options.command {
         let home = options.home.clone().map(Ok).unwrap_or_else(default_home)?;
         let client = crate::frontend::pipe::Client::for_project(&home, workspace)?;

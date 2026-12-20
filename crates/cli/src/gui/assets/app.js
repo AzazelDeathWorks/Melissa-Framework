@@ -2569,6 +2569,51 @@
         toast(e.message, "error");
       }
     };
+    const localSetup=$("local-setup");
+    function localPreview() {
+      const alias=$("local-alias").value, port=Number($("local-port").value);
+      const kind=$("local-kind").value, context=Number($("local-context").value), idle=Number($("local-idle").value);
+      const valid=/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(alias) &&
+        Number.isInteger(port) && port>=1024 && port<=65535 &&
+        Number.isInteger(idle) && idle>=2 && idle<=3600 &&
+        ["chat","qwen3","bge_m3"].includes(kind) && [512,1024,2048,4096,8192].includes(context);
+      $("local-instructions").hidden=!valid;
+      $("local-guide").hidden=valid;
+      $("local-command").textContent="";
+      if(!valid)return;
+      $("local-command").textContent=`./melissa local-server --server "/tam/yol/llama-server" --model "/tam/yol/model.gguf" --alias ${alias} --kind ${kind} --port ${port} --context ${context} --idle-seconds ${idle}`;
+      $("local-fill").hidden=kind!=="chat";
+      $("local-info").textContent="Boşta kalınca model belleği bırakır. İlk yanıt gecikebilir. Ctrl+C ile kapat. "+
+        (kind==="chat"?"Formu doldurduktan sonra API kullanım onayını ve tüm alanları kontrol edip ayrıca kaydet.":
+        "Arşivde anlam aramasını aç. Burada belirlediğin ad, biçim ve bağlantı noktasını kullan.");
+      return {alias,kind,port,context};
+    }
+    localSetup.oninput=localPreview;
+    $("local-copy").onclick=async()=>{
+      if(!localPreview())return;
+      try{
+        await navigator.clipboard.writeText($("local-command").textContent);
+        toast("Komut kopyalandı. Örnek yolları değiştirmeyi unutma.","success");
+      } catch {toast("Komut metnini seçip kopyalayabilirsin.","error");}
+    };
+    $("local-fill").onclick=()=>{
+      const spec=localPreview();
+      if(!spec || spec.kind!=="chat")return;
+      if((state.editProviderIndex!=null || $("f-cred-value").value || $("f-model").value || $("f-base-url").value) &&
+        !confirm("Sağlayıcı formundaki kaydedilmemiş değerler temizlensin mi?"))return;
+      resetProviderForm();
+      document.querySelectorAll(".preset-chip.active").forEach(el=>el.classList.remove("active"));
+      $("f-provider-id").value="local";
+      $("f-base-url").value="http://127.0.0.1:"+spec.port+"/v1";
+      $("f-cred-mode").value="none";
+      $("f-model").value=spec.alias;
+      $("f-context").value=String(spec.context);
+      $("f-output").value=String(Math.min(1024,spec.context/4));
+      $("f-in-price").value=$("f-out-price").value="0";
+      updateCredInputUI();
+      $("f-model").focus();
+      $("btn-save-provider").scrollIntoView({block:"nearest"});
+    };
     $("btn-save-provider").onclick = async () => {
       const mode = $("f-cred-mode").value;
       const val = $("f-cred-value").value.trim();

@@ -53,7 +53,10 @@ async fn main() {
         Ok(_)
             if matches!(
                 options.command,
-                Command::Session { .. } | Command::Gui { .. } | Command::Configure
+                Command::Session { .. }
+                    | Command::Gui { .. }
+                    | Command::Configure
+                    | Command::LocalServer(_)
             ) => {}
         Ok(value) => match if options.json {
             display::json(&value)

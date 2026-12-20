@@ -9,7 +9,7 @@ use std::{
     ffi::OsString,
     path::PathBuf,
 };
-pub const HELP: &str = "Melissa CLI\n\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] --json agents [--stdin] --workspace PATH\n  melissa [--home PATH] --json library [--stdin] --workspace PATH\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
+pub const HELP: &str = "Melissa CLI\n\n  melissa local-server --server PATH --model PATH --alias NAME --port PORT --context TOKENS --idle-seconds SECONDS --kind chat|qwen3|bge_m3\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] --json agents [--stdin] --workspace PATH\n  melissa [--home PATH] --json library [--stdin] --workspace PATH\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
 pub const EXECUTION_HELP: &str = "\nYürütme ve kontrol:\n  melissa doctor\n  melissa config import PATH | config show\n  melissa task new --workspace PATH --goal TEXT --recipe PRIVATE_RECIPE.json\n  melissa task plan|progress|logs|history ID\n  melissa task run ID | task resume ID\n  melissa task pause ID | task cancel ID\n  melissa task wait ID --timeout-ms 30000\n  melissa task diff ID --content\n  melissa task delivery ID [--out NEW_DIRECTORY]\n\nTarifsiz görev yalnız incelemedir. Tarifli görevde tam kaynak/ayar/kapsam onayı sonrası run ücretli model ve izole worker başlatabilir. Pause güvenli checkpoint bekler; iptal isteği durmuş süreç kanıtı değildir. Oturum ve otomasyon aynı kaynak/onay kurallarını kullanır.\n";
 #[derive(Debug)]
 pub struct Options {
@@ -20,6 +20,7 @@ pub struct Options {
 pub const DOMAIN_HELP: &str = "\nWeb/API/veritabanı (v2 özel tarif):\n  melissa task preview ID [--out NEW_DIRECTORY]\n  melissa task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nYerel tarayıcı/API/SQLite/PostgreSQL akışları sabit image üzerinde çalışır. Public development ve private final testleri ayrıdır. Preview kaynağa bağlı PNG ihracıdır; kalıcı web sunucusu açmaz.\n";
 #[derive(Debug)]
 pub enum Command {
+    LocalServer(LocalServer),
     Library {
         workspace: PathBuf,
         stdin: bool,
@@ -175,6 +176,16 @@ pub enum Command {
         out: Option<PathBuf>,
     },
 }
+#[derive(Debug)]
+pub struct LocalServer {
+    pub(crate) server: PathBuf,
+    pub(crate) model: PathBuf,
+    pub(crate) alias: String,
+    pub(crate) port: u16,
+    pub(crate) context: u16,
+    pub(crate) idle: u16,
+    pub(crate) kind: String,
+}
 fn text(v: OsString) -> Result<String> {
     v.into_string()
         .map_err(|_| Error::Usage("Metin ve kimlikler geçerli Unicode olmalı."))
@@ -232,6 +243,41 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
         "--help" | "-h" | "help" => Command::Help,
         "--help-all" => Command::HelpAll,
         "--version" => Command::Version,
+        "local-server" => {
+            if json || home.is_some() {
+                return Err(Error::Usage(
+                    "Yerel sunucuyu --home veya --json olmadan ayrı terminalde başlat.",
+                ));
+            }
+            let mut f = flags(
+                &mut a,
+                &[
+                    "--server",
+                    "--model",
+                    "--alias",
+                    "--port",
+                    "--context",
+                    "--idle-seconds",
+                    "--kind",
+                ],
+            )?;
+            let number = |v: OsString| {
+                text(v)?.parse::<u16>().map_err(|_| {
+                    Error::Usage("Geçerli bağlantı noktası, bağlam ve uyku süresi gir.")
+                })
+            };
+            let spec = LocalServer {
+                server: required(&mut f, "--server")?.into(),
+                model: required(&mut f, "--model")?.into(),
+                alias: text(required(&mut f, "--alias")?)?,
+                port: number(required(&mut f, "--port")?)?,
+                context: number(required(&mut f, "--context")?)?,
+                idle: number(required(&mut f, "--idle-seconds")?)?,
+                kind: text(required(&mut f, "--kind")?)?,
+            };
+            spec.validate()?;
+            Command::LocalServer(spec)
+        }
         "library" => {
             if !json {
                 return Err(Error::Usage("Arşivde --json gerekli."));

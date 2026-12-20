@@ -21,6 +21,7 @@ pub mod frontend;
 pub mod gui;
 pub mod instructions;
 mod library;
+mod local_server;
 pub mod maintenance;
 pub mod preparation;
 mod process_measurement;
