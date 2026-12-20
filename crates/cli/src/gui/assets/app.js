@@ -30,6 +30,7 @@
     undoPreview: null,
     selectedTaskDetail: null,
     editProviderIndex: null,
+    fusionPlanner: null,
     fetchedModels: [],
     fetchedModelsTargetIndex: null,
     pendingApproval: null,
@@ -238,7 +239,7 @@
       ind.classList.add("ready");
     }
     $("model-label").textContent = d.settings
-      ? d.settings.provider_id + " / " + d.settings.model
+      ? (d.settings.fusion_worker ? "Fusion · " : "") + d.settings.provider_id + " / " + d.settings.model
       : "Model yapılandır";
 
     const ctx = d.active_conversation && d.active_conversation.last_context;
@@ -733,7 +734,11 @@
 
   function renderTasksTab() {
     const el = $("tasks-content");
-    const tasks = (state.data && state.data.tasks && state.data.tasks.tasks) || [];
+    if (state.data?.tasks?.unavailable) {
+      el.textContent = "Görev deposu şu anda okunamıyor. Kaydı yenile.";
+      return;
+    }
+    const tasks = state.data?.tasks?.tasks || [];
     let html = "";
     if (!tasks.length) {
       html += '<div class="muted-xs">Henüz native görev kaydı yok.</div>';
@@ -940,7 +945,89 @@
     openModal("modal-settings");
   }
 
+  function renderFusion() {
+    const active = state.data?.settings;
+    const panel = $("fusion-settings");
+    panel.hidden = !active;
+    if (!active) return;
+    const label = p => p.provider_id + " / " + p.model;
+    const storedApi = p => p.endpoint.startsWith("https://") && p.credential.mode === "stored";
+    const options = state.data.providers.filter(p => !p.active && p.config_id);
+    const select = $("fusion-worker");
+    const allow = $("fusion-allow");
+    const preview = $("fusion-preview");
+    const apply = $("fusion-apply");
+    const worker = active.fusion_worker;
+    state.fusionPlanner = active.config_id;
+    $("fusion-status").textContent = worker ? "Etkin" : "Normal";
+    $("fusion-description").textContent = "Sohbet, plan ve inceleme · " + label(active)
+      + (worker ? " · Uygulama · " + label(worker) : " · Ek modele otomatik geçiş kapalı.");
+    select.replaceChildren(new Option("Normal · Tek model", ""));
+    for (const p of options) {
+      const option = new Option(label(p), p.config_id);
+      option.selected = !!worker && worker.provider_id === p.provider_id && worker.model === p.model && worker.endpoint === p.endpoint;
+      select.add(option);
+    }
+    allow.replaceChildren();
+    const apiModels = [active, ...options.filter(storedApi)];
+    $("fusion-recommendation").hidden = !storedApi(active) || apiModels.length < 2;
+    for (const p of apiModels) {
+      const row = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = p.config_id;
+      row.append(box, label(p));
+      allow.append(row);
+    }
+    function describe() {
+      const picked = options.find(p => p.config_id === select.value);
+      preview.textContent = picked
+        ? "Onayla ve sabitle · " + label(active) + " + " + label(picked)
+        : worker ? "Fusion kapatılacak." : "Tek model seçili. İkinci bir model ekleyerek Fusion kullanabilirsin.";
+      apply.disabled = !picked && !worker;
+    }
+    select.onchange = describe;
+    describe();
+    $("fusion-suggest").onclick = () => {
+      const ids = new Set([...allow.querySelectorAll("input:checked")].map(el => el.value));
+      const candidates = options.filter(p => storedApi(p) && ids.has(p.config_id));
+      if (!ids.has(active.config_id) || !candidates.length) {
+        preview.textContent = "Planlayana ve en az bir uygulayıcıya izin ver.";
+        return;
+      }
+      const price = p => p.rate_card.source === "Unknown" ? Infinity
+        : p.rate_card.input_micro_usd_per_1m + p.rate_card.output_micro_usd_per_1m;
+      candidates.sort((a, b) => price(a) - price(b));
+      select.value = candidates[0].config_id;
+      describe();
+      preview.textContent = (price(candidates[0]) === Infinity
+        ? "Fiyatlar bilinmiyor. İlk izinli seçenek · "
+        : "Eşit girdi ve çıktı miktarı için en düşük kayıtlı fiyat · ") + label(candidates[0]);
+    };
+    // An old suggestion must not survive removal of its permission.
+    allow.onchange = () => { select.value = ""; describe(); };
+    apply.onclick = async () => {
+      if (!confirm(preview.textContent + "\nSeçim yeni görevler için geçerli olacak. Onaylıyor musun?")) return;
+      apply.disabled = true;
+      try {
+        await api("POST", "/api/settings/fusion", {
+          planner: state.fusionPlanner,
+          worker: select.value || null,
+          confirmed: true
+        });
+        await refreshBootstrap();
+        renderProvidersList();
+        toast("Model seçimi kaydedildi.", "success");
+      } catch (e) {
+        toast(e.message, "error");
+        await refreshBootstrap();
+        renderProvidersList();
+      }
+    };
+  }
+
   function renderProvidersList() {
+    renderFusion();
     const el = $("providers-list");
     const providers = (state.data && state.data.providers) || [];
     if (!providers.length) {

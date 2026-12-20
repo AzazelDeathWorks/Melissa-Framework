@@ -241,6 +241,26 @@
           <div id="providers-list" class="providers-list"></div>
         </div>
 
+        <section class="card" id="fusion-settings" aria-labelledby="fusion-title" hidden>
+          <div class="card-header-row">
+            <div class="card-title" id="fusion-title">Fusion</div>
+            <span class="pill pill-muted" id="fusion-status"></span>
+          </div>
+          <p class="muted-xs" id="fusion-description"></p>
+          <label for="fusion-worker">Görevi uygulayan model</label>
+          <select id="fusion-worker" class="input input-sm"></select>
+          <details id="fusion-recommendation">
+            <summary>İzin verdiğim API bağlantılarından öner</summary>
+            <p class="muted-xs">Seçili model planlar. Öneri yalnızca aşağıda işaretlediğin, bu cihazda anahtarı kayıtlı API'leri kullanır. Harcama yapılmaz.</p>
+            <div id="fusion-allow"></div>
+            <button id="fusion-suggest" class="btn btn-secondary btn-sm">Uygulayıcı öner</button>
+          </details>
+          <div class="card-row mt-10">
+            <div id="fusion-preview" role="status" class="muted-xs"></div>
+            <button id="fusion-apply" class="btn btn-primary btn-sm">Seçimi onayla</button>
+          </div>
+        </section>
+
         <!-- Add / Edit Provider -->
         <div class="card">
           <div class="card-header-row">

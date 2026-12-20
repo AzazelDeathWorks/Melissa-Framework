@@ -109,12 +109,18 @@ def axis_settings(axis, arm_names, settings, hashes):
     require(hashes[0] == hashes[1], "feature comparisons must use the same binary")
     differences = {key for key in baseline.keys() | treatment.keys()
                    if baseline.get(key) != treatment.get(key)}
-    field = {"model_routing": "model_pool", "tool_profile": "tool_profile"}.get(axis, "lab_variant")
-    require(differences == {field}, "experiment changes settings outside its declared axis")
     if axis == "model_routing":
-        require(not baseline.get("model_pool") and treatment.get("model_pool"),
-                "routing trial needs a single-model baseline and an alternative pool")
+        require(differences == {"model_pool", "fusion_worker"},
+                "routing trial must change only the inventory and confirmed worker")
+        worker = treatment.get("fusion_worker")
+        pool = treatment.get("model_pool")
+        require(not baseline.get("model_pool") and not baseline.get("fusion_worker")
+                and isinstance(worker, str) and worker and isinstance(pool, list)
+                and len(pool) == 1 and isinstance(pool[0], dict) and pool[0].get("id") == worker,
+                "routing trial needs a pinned Fusion pair")
         return
+    field = "tool_profile" if axis == "tool_profile" else "lab_variant"
+    require(differences == {field}, "experiment changes settings outside its declared axis")
     require(not baseline.get("model_pool") and not treatment.get("model_pool"),
             "same-model experiment requires an empty model pool")
     if field == "lab_variant":

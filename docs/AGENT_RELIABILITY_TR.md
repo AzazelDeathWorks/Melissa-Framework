@@ -34,10 +34,10 @@ planlamada korunur; tarihî görev yetkisi kendiliğinden değiştirilmez.
 Bu kayıt **içeriğin modele teslim edildiğini** kanıtlar. Modelin onu doğru
 anladığını kanıtlamaz. Son kaynak incelemesi ve gerçek host kontrolleri gereklidir.
 
-Onaylı model havuzunda ölçülmüş başarı sırası eşitse inceleyene son yazıcıdan
-farklı yapılandırılmış sağlayıcı/model tercih edilir. Daha yüksek ölçülmüş
-başarı, yetki, kapasite, bağlam ve kalan bütçe denetimleri korunur. Lease içinde
-model değişmez. `task metrics <id>` çıktısındaki `review_model_evidence`, aynı
+Normal modda inceleyici seçilen tek modele bağlıdır. Fusion için
+planlayan ve inceleyen ana modeli, uygulayan ise açıkça onayladığın ikinci
+modeli kullanır. Ölçümler veya maliyetler bu seçimi değiştiremez. Bütçe
+yetersizse görev durur. `task metrics <id>` çıktısındaki `review_model_evidence`, aynı
 model, farklı yapılandırılmış model veya kanıt yok durumunu gösterir. Farklı
 adların aynı altyapıya yönlenmesi ve ortak model hataları hâlâ mümkündür;
 model bağımsızlığı ya da doğruluk garantisi olarak sunulmaz.

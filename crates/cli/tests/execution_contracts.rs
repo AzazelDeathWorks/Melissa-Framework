@@ -451,7 +451,7 @@ fn agent_strategy_lab_control_is_one_writer_with_the_same_protected_host_accepta
 }
 
 #[test]
-fn approved_model_pool_is_displayed_without_reading_alternative_credentials() {
+fn model_inventory_requires_explicit_fusion_before_granting_access() {
     let f = Fixture::new();
     let mut config: Value = serde_json::from_slice(&fs::read(&f.config).unwrap()).unwrap();
     let mut alternate = config.clone();
@@ -467,7 +467,27 @@ fn approved_model_pool_is_displayed_without_reading_alternative_credentials() {
     assert_eq!(imported["secret_resolved"], false);
     assert_eq!(imported["models"].as_array().unwrap().len(), 2);
     let task = f.task();
+    let normal = &task["execution_plan"]["approved_models"];
+    assert_eq!(normal.as_array().unwrap().len(), 1);
+    assert_eq!(normal[0]["role"], "selected");
+    assert!(!task.to_string().contains("alternative-fixture"));
+    assert_eq!(imported["models"][1]["role"], "inactive");
+    let normal_digest = task["settings_digest"].clone();
+    config["fusion_worker"] = json!("nonexistent");
+    fs::write(&f.config, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(f.app().configure(&f.config).is_err());
+    assert_eq!(
+        f.app().configuration().unwrap()["settings_digest"],
+        normal_digest
+    );
+    config["fusion_worker"] = json!("alternate");
+    fs::write(&f.config, serde_json::to_vec(&config).unwrap()).unwrap();
+    let change = f.app().configure(&f.config).unwrap();
+    assert_ne!(change["settings_digest"], normal_digest);
+    let task = f.task();
     let plan = &task["execution_plan"]["approved_models"];
+    assert_eq!(plan[0]["role"], "planner_reviewer");
+    assert_eq!(plan[1]["role"], "worker");
     assert_eq!(plan[1]["tool_profile"], "terminal");
     assert_eq!(plan[1]["provider"], "alternative-fixture");
     assert!(!task.to_string().contains("MELISSA_UNUSED_POOL_FIXTURE_KEY"));

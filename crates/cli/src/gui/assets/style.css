@@ -975,3 +975,11 @@ html, body {
   .sidebar { position: fixed; left: 0; top: 48px; bottom: 0; z-index: 40; }
   .inspector { position: fixed; right: 0; top: 48px; bottom: 0; z-index: 40; }
 }
+
+#fusion-settings[hidden], #fusion-recommendation[hidden] { display:none }
+#fusion-settings select { width:100%;margin:6px 0 12px }
+#fusion-settings summary { cursor:pointer;color:var(--text-secondary) }
+#fusion-allow { display:grid;gap:8px; margin:10px 0 }
+#fusion-allow input { accent-color:var(--accent); margin-right:8px }
+#fusion-preview { overflow-wrap:anywhere;max-width:65% }
+#fusion-description { margin:6px 0 14px }

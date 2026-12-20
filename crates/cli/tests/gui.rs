@@ -377,3 +377,159 @@ async fn gui_end_to_end_provider_chat_streaming_plan_queue_and_redaction() {
     let _ = tokio::time::timeout(Duration::from_secs(3), server.shutdown()).await;
     mock_handle.abort();
 }
+
+/// K01 checks both public entry points against the same physical task store.
+/// No network provider, browser-local task generator or prefilled fixture.
+#[tokio::test]
+async fn cli_task_round_trips_through_gui_and_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("melissa state");
+    let workspace = dir.path().join("Türkçe proje");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source = workspace.join("tarih.txt");
+    std::fs::write(&source, "Aralık").unwrap();
+    let server = gui::start_server(&home, Some(&workspace), 0).await.unwrap();
+    let cli = |args: &[&str]| -> Value {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_melissa"))
+            .arg("--home")
+            .arg(&home)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+    let new = cli(&[
+        "task",
+        "new",
+        "--workspace",
+        workspace.to_str().unwrap(),
+        "--goal",
+        "Tarih filtresini incele",
+        "--profile",
+        "melissa.code.implementer",
+    ]);
+    let id = new["task_id"].as_str().unwrap();
+    let canonical = cli(&["task", "show", id]);
+    assert!(canonical["approval"]["pending"].as_bool().unwrap());
+    let check = |detail: Value| {
+        for field in [
+            "task_id",
+            "goal",
+            "workspace",
+            "state",
+            "version",
+            "model_budget",
+            "source_digest",
+            "approval",
+        ] {
+            assert_eq!(
+                detail["data"]["task"][field], canonical[field],
+                "field {field}"
+            );
+        }
+    };
+    for round in 0..2 {
+        let (status, list) = api_json(&server, "GET", "/api/tasks", None).await;
+        assert_eq!(status, 200);
+        let rows = list["data"]["tasks"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "round {round}");
+        assert_eq!(rows[0]["task_id"], id);
+        let (status, detail) =
+            api_json(&server, "GET", &format!("/api/tasks/detail?id={id}"), None).await;
+        assert_eq!(status, 200);
+        check(detail);
+    }
+    server.shutdown().await;
+    let server = gui::start_server(&home, Some(&workspace), 0).await.unwrap();
+    let (_, detail) = api_json(&server, "GET", &format!("/api/tasks/detail?id={id}"), None).await;
+    check(detail);
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "Aralık");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn fusion_is_explicit_persistent_and_bound_to_the_reviewed_pair() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("fusion");
+    let server = gui::start_server(&home, None, 0).await.unwrap();
+    let mut configs = vec![];
+    for name in ["worker", "planner"] {
+        // Loopback configuration only. Saving and pinning do not probe or bill a model.
+        let payload = json!({"provider_id":name,"model":name,"credential_mode":"none",
+            "protocol":"openai_chat_completions","base_url":"http://127.0.0.1:39901/v1",
+            "context_tokens":32000,"max_output_tokens":4096});
+        let (status, response) = api_json(
+            &server,
+            "POST",
+            "/api/settings/provider/save",
+            Some(payload),
+        )
+        .await;
+        assert_eq!(status, 200, "{response}");
+        configs.push(response["data"]["config_id"].clone());
+    }
+    let route = "/api/settings/fusion";
+    let pair = json!({"planner":configs[1],"worker":configs[0],"confirmed":true});
+    for bad in [
+        json!({"planner":configs[1],"worker":configs[0]}),
+        json!({"planner":configs[1],"worker":configs[1],"confirmed":true}),
+        json!({"planner":"stale","worker":configs[0],"confirmed":true}),
+        json!({"planner":configs[1],"worker":"stale","confirmed":true}),
+    ] {
+        let (status, _) = api_json(&server, "POST", route, Some(bad)).await;
+        assert_ne!(status, 200);
+    }
+    let (status, reply) = api_json(&server, "POST", route, Some(pair.clone())).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["data"]["model"], "planner");
+    assert_eq!(reply["data"]["fusion_worker"]["model"], "worker");
+    assert_ne!(reply["data"]["config_id"], configs[1]);
+    assert_ne!(api_json(&server, "POST", route, Some(pair)).await.0, 200);
+    server.shutdown().await;
+    let server = gui::start_server(&home, None, 0).await.unwrap();
+    let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    let active = &boot["data"]["settings"];
+    assert_eq!(active["fusion_worker"]["model"], "worker");
+    assert!(
+        !boot["data"]["preferences"]["api_consent"]
+            .as_bool()
+            .unwrap()
+    );
+    let remove = "/api/settings/provider/remove";
+    assert_ne!(
+        api_json(&server, "POST", remove, Some(json!({"index":0})))
+            .await
+            .0,
+        200
+    );
+    let (status, reply) = api_json(
+        &server,
+        "POST",
+        route,
+        Some(json!({
+        "planner":active["config_id"],"worker":null,"confirmed":true})),
+    )
+    .await;
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply["data"]["fusion_worker"].is_null());
+    assert_eq!(reply["data"]["config_id"], configs[1]);
+    assert_eq!(
+        api_json(&server, "POST", remove, Some(json!({"index":1})))
+            .await
+            .0,
+        200
+    );
+    let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    assert!(
+        boot["data"]["settings"].is_null(),
+        "no silent fallback after deletion"
+    );
+    assert_eq!(boot["data"]["providers"].as_array().unwrap().len(), 1);
+    server.shutdown().await;
+}

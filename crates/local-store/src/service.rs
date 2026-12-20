@@ -325,12 +325,12 @@ pub(crate) fn clean_absolute(path: &Path) -> StoreResult<PathBuf> {
 pub(crate) fn reject_link_if_exists(path: &Path) -> StoreResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
-            let mut linked = metadata.file_type().is_symlink();
+            let linked = metadata.file_type().is_symlink();
             #[cfg(windows)]
-            {
+            let linked = {
                 use std::os::windows::fs::MetadataExt;
-                linked |= metadata.file_attributes() & 0x400 != 0;
-            }
+                linked || metadata.file_attributes() & 0x400 != 0
+            };
             if linked {
                 return Err(StoreError::Invalid("linked or reparse store path".into()));
             }

@@ -498,7 +498,13 @@ pub(crate) fn sanitize_settings(s: &crate::settings::Settings) -> serde_json::Va
         melissa_model_gateway::Protocol::OpenAiResponses => "openai_responses",
         melissa_model_gateway::Protocol::AnthropicMessages => "anthropic_messages",
     };
+    let worker = s
+        .approved_models()
+        .find(|(id, _)| *id != "cli-selected")
+        .map(|(_, w)| json!({"provider_id":w.provider_id,"model":w.model,"endpoint":w.endpoint}));
     json!({
+        "config_id": s.digest().ok(),
+        "fusion_worker": worker,
         "provider_id": s.provider_id,
         "model": s.model,
         "protocol": protocol,

@@ -4471,7 +4471,7 @@ mod tests {
         );
     }
     #[test]
-    fn reviewer_routing_prefers_an_admitted_different_model_without_discarding_quality() {
+    fn reviewer_reports_actual_writer_but_never_changes_the_pinned_model() {
         use melissa_local_store::journal::{
             ModelRequestState, ModelReservation, ModelSettlement, ModelUsage,
         };
@@ -4497,6 +4497,7 @@ mod tests {
         primary.measurements.task_success_ppm = Some(900_000);
         let mut other = primary.clone();
         other.provider_id = "economy-fixture".into();
+        let other_provider = other.provider_id.clone();
         primary.model_pool.push(crate::settings::PoolModel {
             id: "other".into(),
             settings: other,
@@ -4518,7 +4519,7 @@ mod tests {
                     request_id: "writer-model".into(),
                     task_id: tools.task.clone(),
                     profile_id: packet.node.profile.clone(),
-                    provider_id: primary.provider_id.clone(),
+                    provider_id: other_provider.clone(),
                     model_id: primary.model.clone(),
                     request_digest: digest(b"offline writer request"),
                     pricing_digest: Some(digest(b"fixture pricing")),
@@ -4608,7 +4609,7 @@ mod tests {
         let (id, selected) =
             crate::model_pool::select(&primary, &mut tools.store, &packet, &requirements, 100, 100)
                 .unwrap();
-        assert_eq!(id, "other");
+        assert_eq!(id, "cli-selected");
         let report = crate::model_pool::review_route(&mut tools.store, &packet, selected).unwrap();
         assert_eq!(
             report["review_model_relation"],
@@ -4616,14 +4617,16 @@ mod tests {
         );
         assert_eq!(report["independent_correctness_proven"], false);
         packet.lease.run = "fixture:quality-priority".into();
-        primary.model_pool[0].settings.measurements.task_success_ppm = Some(800_000);
+        primary.model_pool[0].settings.measurements.task_success_ppm = Some(999_999);
+        primary.fusion_worker = Some("other".into());
+        primary.validate().unwrap();
         let (id, selected) =
             crate::model_pool::select(&primary, &mut tools.store, &packet, &requirements, 100, 100)
                 .unwrap();
         assert_eq!(id, "cli-selected");
         assert_eq!(
             crate::model_pool::review_route(&mut tools.store, &packet, selected).unwrap()["review_model_relation"],
-            "same_configured_model"
+            "different_configured_model"
         );
         assert_eq!(
             tools
@@ -4636,7 +4639,7 @@ mod tests {
         );
     }
     #[test]
-    fn model_pool_routes_by_role_budget_context_and_pins_existing_lease() {
+    fn pinned_models_fail_closed_on_role_budget_context_or_lease_changes() {
         use crate::settings::PoolModel;
         let AdaptiveTest {
             _temp,
@@ -4690,42 +4693,51 @@ mod tests {
                      units| {
             crate::model_pool::select(settings, store, p, r, 12, units).map(|(id, _)| id.to_owned())
         };
+        // A cheap alternative in the inventory does not opt a user into Fusion.
+        assert_eq!(
+            route(&primary, &mut tools.store, &packet, &requirements, 100).unwrap(),
+            "cli-selected"
+        );
+        primary.fusion_worker = Some("economy".into());
+        primary.validate().unwrap();
+        assert_eq!(
+            route(&primary, &mut tools.store, &packet, &requirements, 100).unwrap(),
+            "economy"
+        );
         assert_eq!(
             route(&primary, &mut tools.store, &packet, &requirements, 100).unwrap(),
             "economy"
         );
         requirements.category = "review".into();
-        assert_eq!(
-            route(&primary, &mut tools.store, &packet, &requirements, 100).unwrap(),
-            "economy"
-        );
+        assert!(route(&primary, &mut tools.store, &packet, &requirements, 100).is_err());
+        requirements.category = "coding".into();
         let mut changed = primary.clone();
         changed.model_pool[0].settings.measurements.p95_latency_ms = Some(51);
         assert!(route(&changed, &mut tools.store, &packet, &requirements, 100).is_err());
         let mut next = packet.clone();
         next.lease.run = "fixture-next-review".into();
+        requirements.category = "review".into();
         assert_eq!(
             route(&primary, &mut tools.store, &next, &requirements, 100).unwrap(),
             "cli-selected"
         );
         next.lease.run = "fixture-next-context".into();
         requirements.category = "coding".into();
-        assert_eq!(
-            route(&primary, &mut tools.store, &next, &requirements, 9000).unwrap(),
-            "cli-selected"
-        );
+        // The selected worker is too small. The primary would fit, but is not authorized for this role.
+        assert!(route(&primary, &mut tools.store, &next, &requirements, 9000).is_err());
         next.lease.run = "fixture-next-budget".into();
         next.parent_task.limits.max_cost_micro_usd = 30_000;
         requirements.category = "review".into();
-        assert_eq!(
-            route(&primary, &mut tools.store, &next, &requirements, 100).unwrap(),
-            "economy"
-        );
+        // The worker would be cheaper. Do not switch when the planner hits the budget.
+        assert!(route(&primary, &mut tools.store, &next, &requirements, 100).is_err());
+        requirements.category = "coding".into();
+        next.parent_task.limits.max_cost_micro_usd = 1_000_000;
         next.lease.run = "fixture-next-authority".into();
         next.parent_task
             .authorization_refs
             .retain(|id| !id.ends_with("economy-fixture"));
         assert!(route(&primary, &mut tools.store, &next, &requirements, 100).is_err());
+        next = packet.clone();
         next.lease.run = "fixture-next-vision".into();
         requirements.vision = true;
         next.parent_task.limits.max_cost_micro_usd = 1_000_000;

@@ -128,20 +128,28 @@ pub(crate) fn remove_provider(app: &App, index: usize) -> Result {
         return Err(Error::Usage("Sağlayıcı seçimi güncel değil."));
     }
     let selected = all.remove(index);
+    if app.settings().is_ok_and(|s| {
+        s.approved_models().any(|(id, w)| {
+            id != "cli-selected"
+                && w.provider_id == selected.provider_id
+                && w.model == selected.model
+        })
+    }) {
+        return Err(Error::Conflict(
+            "Uygulayıcıyı kaldırmadan önce Fusion modunu kapat.",
+        ));
+    }
     let mut prefs = read(app)?;
-    prefs.providers = all.clone();
+    prefs.providers = all;
     write(app, &prefs)?;
     if app
         .settings()
         .is_ok_and(|s| s.provider_id == selected.provider_id && s.model == selected.model)
     {
-        if let Some(next) = all.first() {
-            app.save_settings(next)?;
-        } else {
-            let path = app.home.join("settings.enc");
-            safe_path(&path)?;
-            fs::remove_file(path)?;
-        }
+        // Never choose another endpoint on behalf of the user.
+        let path = app.home.join("settings.enc");
+        safe_path(&path)?;
+        fs::remove_file(path)?;
     }
     // Credential envelopes referenced by historical task settings remain intact.
     // Removing a provider stops selection; revocation belongs to the provider.

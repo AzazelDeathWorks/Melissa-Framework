@@ -317,6 +317,7 @@ pub(crate) async fn provider(ui: &mut Ui, app: &App, existing: Option<Settings>)
         prompt_cache: Default::default(),
         rate_card,
         model_pool: vec![],
+        fusion_worker: None,
         measurements: Default::default(),
         tool_profile: Default::default(),
         lab_variant: Default::default(),
@@ -327,6 +328,7 @@ pub(crate) async fn provider(ui: &mut Ui, app: &App, existing: Option<Settings>)
         settings.single_attempt = old.single_attempt;
         settings.prompt_cache = old.prompt_cache;
         settings.model_pool = old.model_pool.clone();
+        settings.fusion_worker.clone_from(&old.fusion_worker);
         settings.measurements = old.measurements.clone();
         settings.tool_profile = old.tool_profile;
         settings.lab_variant = old.lab_variant;
@@ -486,6 +488,7 @@ pub(crate) async fn model(ui: &mut Ui, app: &App) -> Result<bool> {
         };
         selected.measurements = Default::default();
         selected.model_pool.clear();
+        selected.fusion_worker = None;
         selected
     } else {
         providers[i].clone()

@@ -436,9 +436,10 @@ impl App {
             .domain
             .as_ref()
             .is_some_and(|d| d.kind == crate::domain::Kind::Frontend)
-            && !settings
-                .models()
-                .any(|(_, model)| model.capabilities.vision)
+            && !settings.approved_models().any(|(id, model)| {
+                id == settings.fusion_worker.as_deref().unwrap_or("cli-selected")
+                    && model.capabilities.vision
+            })
         {
             return Err(Error::Denied(
                 "Frontend tarifi gerçek görsel girdi destekli model gerektirir.",
@@ -596,7 +597,7 @@ impl App {
                 ));
             }
             for provider in s
-                .models()
+                .approved_models()
                 .map(|(_, m)| &m.provider_id)
                 .collect::<std::collections::BTreeSet<_>>()
             {
@@ -717,7 +718,7 @@ impl App {
             if let Ok(settings) = self.settings()
                 && settings.digest()? == e.settings_digest
             {
-                value["execution_plan"]["approved_models"] = settings.model_summary();
+                value["execution_plan"]["approved_models"] = settings.approved_summary();
             }
             value["expires_at_ms"] = json!(e.expires_at_ms);
             value["runtime_digest"] = json!(e.runtime_digest);

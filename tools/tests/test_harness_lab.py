@@ -37,6 +37,19 @@ class HarnessLabTests(unittest.TestCase):
                        "negative": "negative", "recipe": "recipe.json"}],
         }
 
+    def test_routing_requires_one_explicit_worker(self):
+        base = {"model": "planner"}
+        pool = [{"id": "worker", "settings": {"model": "coder"}}]
+        def compare(value):
+            LAB.axis_settings("model_routing", ("baseline", "treatment"),
+                              {"baseline": base, "treatment": value}, ("same", "same"))
+        treatment = dict(base, model_pool=pool, fusion_worker="worker")
+        compare(treatment)
+        for wrong in (dict(base, model_pool=pool), dict(treatment, fusion_worker="other"),
+                      dict(treatment, model="different"), dict(treatment, model_pool=pool * 2)):
+            with self.assertRaises(ValueError):
+                compare(wrong)
+
     def freeze(self):
         path = self.root / "plan.json"
         LAB.write(path, self.plan)

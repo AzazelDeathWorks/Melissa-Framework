@@ -88,6 +88,7 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("GET", "/api/workspace/doctor") => workspace_doctor(ctx).await,
         ("POST", "/api/settings/consent") => settings_consent(ctx, req).await,
         ("POST", "/api/settings/provider/save") => provider_save(ctx, req).await,
+        ("POST", "/api/settings/fusion") => configure_fusion(ctx, req).await,
         ("POST", "/api/settings/provider/select") => provider_select(ctx, req).await,
         ("POST", "/api/settings/provider/remove") => provider_remove(ctx, req).await,
         ("POST", "/api/settings/provider/models") => provider_models(ctx, req).await,
@@ -326,7 +327,9 @@ async fn bootstrap(ctx: Arc<SharedGui>) -> Response {
                 .and_then(|c| c.last_task.as_deref())
         });
     let pending = pending_interaction(&app, active_task_id);
-    let tasks = app.list().unwrap_or_else(|_| json!({ "tasks": [] }));
+    let tasks = app
+        .list()
+        .unwrap_or_else(|_| json!({ "unavailable": true }));
     let commands: Vec<Value> = console::commands::COMMANDS
         .iter()
         .map(|(name, desc)| json!({ "name": name, "description": desc }))
@@ -1894,6 +1897,9 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
     };
+    if guard.active_job.is_some() {
+        return Response::error(409, "conflict", "Etkin iş çalışırken model değiştirilemez.");
+    }
     let provider_id = body["provider_id"].as_str().unwrap_or("").trim().to_owned();
     let model = body["model"].as_str().unwrap_or("").trim().to_owned();
     let base_url = body["base_url"].as_str().unwrap_or("").trim();
@@ -1923,6 +1929,19 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
             .nth(idx as usize)
     });
 
+    // Selecting a different model on the same connection may reuse its key,
+    // but must not carry over pricing, tokenizer or Fusion consent.
+    if cred_mode == "keep"
+        && !existing.as_ref().is_some_and(|old| {
+            old.provider_id == provider_id && old.endpoint == endpoint && old.protocol == protocol
+        })
+    {
+        return Response::error(
+            400,
+            "usage",
+            "Bağlantı değişti. Kimlik bilgisini yeniden seç.",
+        );
+    }
     let credential = match cred_mode {
         "stored" => {
             let key = body["api_key"].as_str().unwrap_or("").trim();
@@ -1966,6 +1985,12 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
         _ => return Response::error(400, "usage", "Geçersiz kimlik bilgisi modu."),
     };
 
+    let existing = existing.filter(|old| {
+        old.provider_id == provider_id
+            && old.endpoint == endpoint
+            && old.protocol == protocol
+            && old.model == model
+    });
     let context_tokens = body["context_tokens"]
         .as_u64()
         .filter(|n| *n > 0)
@@ -2052,6 +2077,7 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
             .map(|e| e.prompt_cache.clone())
             .unwrap_or_default(),
         rate_card,
+        fusion_worker: existing.as_ref().and_then(|s| s.fusion_worker.clone()),
         model_pool: existing
             .as_ref()
             .map(|e| e.model_pool.clone())
@@ -2092,6 +2118,91 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
     drop(guard);
     ctx.emit("state_changed", json!({ "reason": "provider_saved" }));
     Response::ok(sanitize_settings(&new_settings))
+}
+
+/// The current user-selected model owns chat, planning and review. The GUI
+/// sends opaque configuration digests, never nested model definitions or keys.
+async fn configure_fusion(ctx: Arc<SharedGui>, req: Request) -> Response {
+    let body = match req.json_body() {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let guard = ctx.state.lock().await;
+    if guard.active_job.is_some()
+        || guard
+            .conversation
+            .as_ref()
+            .is_some_and(|c| c.pending.is_some())
+    {
+        return Response::error(
+            409,
+            "conflict",
+            "Devam eden veya sonucu belirsiz bir iş var.",
+        );
+    }
+    let apply = || -> Result<Value> {
+        let app = console::open_app(&guard.home)?;
+        let mut planner = app.settings()?;
+        if body["confirmed"] != true || body["planner"].as_str() != Some(planner.digest()?.as_str())
+        {
+            return Err(Error::Conflict("Güncel planlayan modeli açıkça onayla."));
+        }
+        match body.get("worker") {
+            Some(Value::Null) => {
+                planner.fusion_worker = None;
+                planner
+                    .model_pool
+                    .retain(|item| item.id != "studio-fusion-worker");
+            }
+            Some(Value::String(digest)) => {
+                let mut worker = settings::providers(&app)?
+                    .into_iter()
+                    .find(|p| p.digest().is_ok_and(|d| d == *digest))
+                    .ok_or(Error::Conflict("Uygulayıcı değişti. Ayarları yenile."))?;
+                if planner.provider_id == worker.provider_id && planner.model == worker.model {
+                    return Err(Error::Usage("Fusion için iki farklı model seç."));
+                }
+                worker.model_pool.clear();
+                worker.fusion_worker = None;
+                planner
+                    .model_pool
+                    .retain(|item| item.id != "studio-fusion-worker");
+                let existing = planner.model_pool.iter().find(|item| {
+                    item.settings.provider_id == worker.provider_id
+                        && item.settings.model == worker.model
+                });
+                let id = if let Some(existing) = existing {
+                    if existing.settings.digest()? != worker.digest()? {
+                        return Err(Error::Conflict(
+                            "Aynı modelin farklı bir kayıtlı ayarı var.",
+                        ));
+                    }
+                    existing.id.clone()
+                } else {
+                    let id = "studio-fusion-worker".to_owned();
+                    planner.model_pool.push(crate::settings::PoolModel {
+                        id: id.clone(),
+                        settings: worker,
+                    });
+                    id
+                };
+                planner.fusion_worker = Some(id);
+            }
+            _ => return Err(Error::Usage("Uygulayıcı seçimi eksik.")),
+        }
+        planner.validate()?;
+        app.save_settings(&planner)?;
+        Ok(sanitize_settings(&planner))
+    };
+    let result = apply();
+    drop(guard);
+    match result {
+        Ok(value) => {
+            ctx.emit("state_changed", json!({"reason":"fusion_changed"}));
+            Response::ok(value)
+        }
+        Err(e) => Response::from_cli_error(e),
+    }
 }
 
 async fn provider_select(ctx: Arc<SharedGui>, req: Request) -> Response {

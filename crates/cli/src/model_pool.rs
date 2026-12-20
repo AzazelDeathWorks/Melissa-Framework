@@ -216,10 +216,20 @@ pub(crate) fn select<'a>(
     repository_files: usize,
     input_units: u64,
 ) -> Result<(&'a str, &'a Settings)> {
-    // Leave the original one-model admission and reservation path intact.
-    if settings.model_pool.is_empty() {
+    // No implicit fallback. A normal task goes through the same fixed-model
+    // gateway, even when other providers are configured in the inventory.
+    let Some(worker) = settings.fusion_worker.as_deref() else {
         return Ok(("cli-selected", settings));
-    }
+    };
+    let required = match requirements.category.as_str() {
+        "coding" => worker,
+        "reasoning" | "review" => "cli-selected",
+        _ => return Err(Error::Denied("Unknown Fusion role.")),
+    };
+    let (id, model) = settings
+        .approved_models()
+        .find(|(id, _)| *id == required)
+        .ok_or(Error::Denied("The approved Fusion model is missing."))?;
     let task = &packet.parent_task;
     let artifact = format!("cli:model-route:{}", packet.lease.run);
     let settings_digest = settings.digest()?;
@@ -240,15 +250,13 @@ pub(crate) fn select<'a>(
             let selection: Selection = decode(&raw)?;
             if selection.settings_digest != settings_digest
                 || selection.plan_digest != packet.lease.plan_digest
+                || selection.registration != required
             {
                 return Err(Error::Conflict(
                     "Saved model route differs from the approved lease.",
                 ));
             }
-            return settings
-                .models()
-                .find(|(id, _)| *id == selection.registration)
-                .ok_or(Error::Store);
+            return Ok((id, model));
         }
         Err(StoreError::NotFound(_)) => {}
         Err(error) => return Err(error.into()),
@@ -281,55 +289,20 @@ pub(crate) fn select<'a>(
         estimated_cost_micro_usd: None,
         authorized_cost_micro_usd: Some(task.limits.max_cost_micro_usd),
     });
-    let quality_first = matches!(
-        class,
-        Complexity::Complex | Complexity::LongHorizon | Complexity::HighRisk
-    ) || matches!(requirements.category.as_str(), "review" | "reasoning");
-    let mut candidates = Vec::new();
-    for (id, m) in settings.models() {
-        let placeholder = ApiKey::new("metadata-only".into()).map_err(|_| Error::Store)?;
-        let registration = m.registration(
-            id,
-            m.endpoint_with_key(placeholder)?,
-            task.limits.max_wall_time_ms,
-        );
-        if let Some(cost) = admit(&registration, m, packet, requirements, &budget, input_units)? {
-            candidates.push((id, m, cost));
-        }
-    }
-    let previous = previous_writer(store, packet)?;
-    candidates.sort_by_key(|&(id, m, cost)| {
-        let quality = u64::from(1_000_001 - m.measurements.task_success_ppm.map_or(0, |v| v + 1));
-        let latency = m.measurements.p95_latency_ms.unwrap_or(u64::MAX);
-        if quality_first {
-            (
-                quality,
-                u64::from(previous.as_ref().is_some_and(|(provider, model)| {
-                    provider == &m.provider_id && model == &m.model
-                })),
-                u64::from(id != "cli-selected" && m.measurements.task_success_ppm.is_none()),
-                cost,
-                latency,
-                id,
-            )
-        } else {
-            (cost, latency, quality, 0, 0, id)
-        }
-    });
-    let (id, model, cost) = candidates.into_iter().next().ok_or(Error::Denied(
-        "No approved model fits this specialist's capabilities, context and remaining budget.",
-    ))?;
+    let placeholder = ApiKey::new("metadata-only".into()).map_err(|_| Error::Store)?;
+    let registration = model.registration(
+        id,
+        model.endpoint_with_key(placeholder)?,
+        task.limits.max_wall_time_ms,
+    );
+    let cost = admit(&registration, model, packet, requirements, &budget, input_units)?
+        .ok_or(Error::Denied("The pinned Fusion model cannot satisfy this role, context or remaining budget. No alternative was used."))?;
     let selection = Selection {
         settings_digest,
         plan_digest: packet.lease.plan_digest.clone(),
         registration: id.into(),
         complexity: class,
-        ranking: if quality_first {
-            "quality_cost_latency"
-        } else {
-            "cost_latency_quality"
-        }
-        .into(),
+        ranking: "explicit_fusion_pair".into(),
         tool_profile: model.tool_profile,
         conservative_cost_micro_usd: cost,
         remaining_cost_micro_usd: task
