@@ -223,6 +223,7 @@
       if (request !== state.bootRequest) return;
       if (state.data?.workspace !== data.workspace) {
         agents.close();
+        library.close();
         state.selectedTaskDetail = null;
         state.taskRequest++;
         state.fileRequest++;
@@ -1537,6 +1538,293 @@
     };
   })();
 
+  // ---- Project library. Render only inert text from documents, including HTML imports. ----
+  const library = (() => {
+    const panel=$("library-panel"), grid=$("library-grid"), list=$("library-list");
+    const main=$("library-main"), content=$("library-content"), input=$("library-query");
+    const search=$("library-search"), alert=$("library-alert"), esc=escapeHtml;
+    let view, busy=false, pending=false, generation=0;
+    function notice(msg="", problem=false) {
+      alert.classList.toggle("problem",problem);
+      alert.textContent=msg;
+      if(problem)main.scrollTop=0;
+    }
+    function clear() {
+      ++generation;
+      view=null;
+      grid.inert=busy=pending=false;
+      content.replaceChildren();
+      list.replaceChildren();
+      $("library-count").textContent=$("library-path").textContent="";
+      search.reset();
+      search.hidden=false;
+      notice();
+    }
+    function select(id) {
+      for(const btn of list.children) btn.setAttribute("aria-pressed",String(btn.dataset.source===id));
+      main.scrollTop=0;
+    }
+    function paint() {
+      list.replaceChildren();
+      for(const item of view.sources) {
+        const btn=document.createElement("button");
+        btn.className="agent-choice";
+        btn.dataset.source=item.id;
+        btn.title=item.title;
+        btn.innerHTML=`<span class="agent-avatar">${item.format==="web"?"WWW":item.format==="html"?"HTM":"TXT"}</span>
+          <strong>${esc(item.title)}</strong><small>${esc(item.version || "Yerel kopya")} · ${formatBytes(item.size)}</small>`;
+        btn.onclick=()=>read(item,0);
+        list.append(btn);
+      }
+      $("library-count").textContent=`${view.sources.length} / ${view.max_sources} kaynak · ${formatBytes(view.bytes)} / ${formatBytes(view.max_bytes)}`;
+    }
+    function home() {
+      select(null);
+      search.hidden=false;
+      const ready=view.sources.length>0;
+      content.innerHTML=`<section class="library-welcome">
+        <div class="library-label">${ready?"ÇEVRİMDIŞI ARAMA":"PROJEYE ÖZEL"}</div>
+        <h3>${ready?"Kaynağına kadar izle":"İlk kaynağını ekle"}</h3>
+        <p>${ready?"Türkçe veya İngilizce ara. Bir sonucu seçtiğinde kaydedilen sürümü ve alıntının geçtiği satırı görebilirsin.":
+          "Bir dosya seç, bir metin yapıştır veya izin vererek bir belge indir. Her proje kendi arşivini kullanır."}</p>
+        <p>Sorgular bu cihazda kalır. Arama model veya internet kullanmaz.</p>
+        <button id="library-start" class="btn btn-secondary">${ready?"Bir kaynak daha ekle":"Kaynak ekle"}</button>
+        </section>`;
+      $("library-start").onclick=()=>edit();
+    }
+    function edit(web=false, previous=null) {
+      notice();
+      select(previous?.id);
+      search.hidden=true;
+      content.innerHTML=`<div class="agent-between"><h3>${previous?"Kaynağı güncelle":"Kaynak ekle"}</h3>
+          <button class="btn btn-ghost btn-xs" id="library-back">Vazgeç</button></div>
+        ${previous?"":`<div class="library-modes">
+          <button class="btn btn-ghost" id="library-local" aria-pressed="${!web}">Dosya veya metin</button>
+          <button class="btn btn-ghost" id="library-web" aria-pressed="${web}">Web belgesi</button></div>`}
+        <form id="library-form" autocomplete="off">
+          <div class="agent-pair">
+            <label>Kaynak adı<input id="library-name" class="input" maxlength="180" required placeholder="Kurulum kılavuzu"></label>
+            <label>Sürüm (isteğe bağlı)<input id="library-version" class="input" maxlength="64" placeholder="v1.0"></label>
+          </div>
+          ${web?`<label>Belge adresi<input id="library-url" type="url" class="input" required maxlength="768"
+            placeholder="https://doc.rust-lang.org/book/ch01-01-installation.html" ${previous?"readonly":""}></label>
+            <p>Rust ve Python 3 belgelerinin HTML sayfaları ile RFC Editor metinleri desteklenir. Yönlendirmeler izlenmez.</p>
+            <fieldset><legend>Tek seferlik ağ izni</legend>
+            <p>Site IP adresini ve istenen adresi görebilir. Bu işlem sitenin robots.txt dosyasını ve seçtiğin belgeyi ister. Arama geçmişin ve proje içeriğin gönderilmez.</p>
+            <label class="agent-check"><input type="checkbox" id="library-allow" required>Bu sayfayı arşivleme hakkım var ve bu isteğe izin veriyorum.</label></fieldset>`:
+          `<label>Dosya seç · UTF-8, en fazla 512 KiB<input id="library-file" type="file" accept=".txt,.md,.rst,.html,.htm"></label>
+            <label>Belge metni<textarea class="input" id="library-body" required rows="6" placeholder="Dosya seç veya metni buraya yapıştır."></textarea></label>
+            <label class="agent-check"><input type="checkbox" id="library-html">HTML içindeki metni ayıkla</label>`}
+          <div class="agent-actions"><button class="btn btn-primary" id="library-save" ${web?"disabled":""}>
+          ${web?"İzin ver ve getir":previous?"Kopyayı değiştir":"Arşive ekle"}</button></div>
+        </form>`;
+      const name=$("library-name"), version=$("library-version"), form=$("library-form");
+      name.value=previous?.title||"";
+      version.value=previous?.version||"";
+      $("library-back").onclick=()=>{notice();home();input.focus();};
+      if(!previous) {
+        $("library-local").onclick=()=>{if(web)edit();};
+        $("library-web").onclick=()=>{if(!web)edit(true);};
+      }
+      if(web) {
+        const allow=$("library-allow"), url=$("library-url"), save=$("library-save");
+        url.value=previous?.url||"";
+        allow.onchange=()=>{save.disabled=!allow.checked;};
+        url.oninput=()=>{allow.checked=false;save.disabled=true;};
+      } else {
+        const file=$("library-file"), body=$("library-body");
+        file.onchange=async()=>{
+          const chosen=file.files[0];
+          if(!chosen)return;
+          body.value="";
+          notice();
+          try {
+            if(chosen.size>524288)throw Error("En fazla 512 KiB büyüklüğünde bir dosya seç.");
+            const text=new TextDecoder("utf-8",{fatal:true}).decode(await chosen.arrayBuffer());
+            if(!form.isConnected || file.files[0]!==chosen)return;
+            if(!previous)name.value=chosen.name;
+            body.value=text;
+            $("library-html").checked=/\.html?$/i.test(chosen.name);
+          } catch(e) {
+            if(form.isConnected && file.files[0]===chosen) {
+              file.value="";
+              notice(e instanceof TypeError?"Dosya geçerli bir UTF-8 metni olmalı.":e.message,true);
+            }
+          }
+        };
+      }
+      form.onsubmit=e=>{
+        e.preventDefault();
+        const data={title:name.value.trim(),version:version.value.trim(),replace:previous?.id};
+        if(web) {
+          if(!$("library-allow").checked)return;
+          $("library-allow").checked=false;
+          $("library-save").disabled=true;
+          run({kind:"fetch",...data,url:$("library-url").value.trim(),allow_once:true});
+        } else run({kind:"import",...data,html:$("library-html").checked,text:$("library-body").value});
+      };
+      if(!previous)name.focus();
+    }
+    function read(source,offset) {
+      run({kind:"open",id:source.id,digest:source.digest,offset});
+    }
+    function renderSourcePage({source:s,text,line,next,offset}) {
+      search.hidden=false;
+      select(s.id);
+      content.innerHTML=`<h3>${esc(s.title)}</h3>
+        <p>${esc(s.version||"Sürüm belirtilmedi")} · Satır ${line} · ${formatBytes(s.size)} ·
+          ${esc(new Date(s.observed_ms).toLocaleString("tr-TR"))}</p>
+        ${s.url?`<p>${esc(s.url)}</p>`:""}
+        <pre></pre>
+        <div class="agent-actions">
+          ${offset?'<button class="btn btn-secondary btn-xs" id="library-first">Başa dön</button>':""}
+          ${next?'<button class="btn btn-secondary btn-xs" id="library-next">Devamını oku</button>':""}
+          <button class="btn btn-ghost btn-xs" id="library-change">${s.format==="web"?"Web kopyasını güncelle":"Kopyayı değiştir"}</button>
+          <button class="btn btn-ghost btn-xs" id="library-remove">Arşivden sil</button>
+        </div>
+        <details><summary>Kopyanın içerik özeti</summary><code>${esc(s.digest)}</code></details>`;
+      content.querySelector("pre").textContent=text;
+      if(offset)$("library-first").onclick=()=>read(s,0);
+      if(next)$("library-next").onclick=()=>read(s,next);
+      $("library-change").onclick=()=>edit(s.format==="web",s);
+      $("library-remove").onclick=()=>{
+        if(confirm("“"+s.title+"” bu projenin arşivinden silinsin mi?"))run({kind:"remove",id:s.id});
+      };
+    }
+    function results(data,files) {
+      select(null);
+      content.innerHTML=`<div class="agent-between"><h3>Arşivde ${data.hits.length} sonuç</h3>
+        <span class="muted-xs">${data.passages.toLocaleString("tr-TR")} parça</span></div>`;
+      if(!data.hits.length)content.insertAdjacentHTML("beforeend","<p>Arşivde eşleşme bulunamadı.</p>");
+      for(const hit of data.hits) {
+        const card=document.createElement("button");
+        card.className="agent-source library-hit";
+        card.innerHTML=`<strong>${esc(hit.title)}${hit.version?" · "+esc(hit.version):""}</strong>
+          <code>${esc(hit.excerpt)}</code>
+          <span>Satır ${hit.line} · ${hit.direct?"Terim eşleşmesi":"Sözlük eşleşmesi"} · ${hit.url?esc(hit.url):"Yerel kopya"}</span>`;
+        card.onclick=()=>read(hit,hit.offset);
+        content.append(card);
+      }
+      if(!files)return;
+      content.insertAdjacentHTML("beforeend",`<h3>Projede ${files.hits.length}${files.truncated?"+":""} sonuç</h3>`);
+      for(const hit of files.hits) {
+        const card=document.createElement("button");
+        card.className="agent-source library-file-hit";
+        card.innerHTML=`<strong>${esc(hit.path)} · ${hit.path_only?"Dosya adı":"Satır "+hit.line}</strong>
+          <code>${esc(hit.excerpt)}</code>`;
+        card.onclick=()=>run({kind:"code",hit});
+        content.append(card);
+      }
+    }
+    function codePage(data) {
+      select(null);
+      content.innerHTML=`<h3>${esc(data.path)}</h3><p>Proje dosyası · ${esc(data.digest)}</p><pre></pre>`;
+      const ctx=data.context;
+      content.querySelector("pre").textContent=ctx?ctx.lines.map((s,i)=>`${ctx.start+i}   ${s}`).join("\n"):"Önizleme yok.";
+    }
+    async function run(operation=null, automatic=false) {
+      if(!panel.open)return;
+      if(busy){if(automatic)pending=true;return;}
+      const issued=generation, old=view, kind=operation?.kind;
+      const active=()=>panel.open && issued===generation;
+      busy=true;
+      if(!automatic){
+        grid.inert=true;
+        notice(kind==="fetch"?"Web belgesi alınıyor…":kind==="search"?"Yerel dizin aranıyor…":"");
+      }
+      try {
+        if(kind==="code") {
+          const {path,line,digest}=operation.hit;
+          const q=new URLSearchParams({path,line,digest,workspace:old.workspace});
+          const file=await api("GET","/api/workspace/file?"+q);
+          if(active())codePage(file);
+          return;
+        }
+        const data=await api("POST","/api/library",operation?
+          {action:"use",project:old.project,revision:old.revision,operation}:{action:"list"});
+        if(!active())return;
+        if(data.workspace!==state.data?.workspace || (old && data.project && old.project!==data.project)){
+          panel.close();
+          toast("Proje değişti. Arşivi yeniden aç.","error");
+          return;
+        }
+        if(kind==="search") {
+          let files=null;
+          if($("library-code").checked) {
+            try {
+              files=await api("POST","/api/workspace/search",{query:operation.query,workspace:old.workspace,transient:true});
+            } catch(e) {
+              if(active())notice("Proje araması tamamlanamadı. "+e.message,true);
+            }
+          }
+          if(active()) {
+            if(!alert.classList.contains("problem"))notice();
+            results(data,files);
+          }
+        } else if(kind==="open") {
+          renderSourcePage(data);
+        } else {
+          if(automatic && data.revision===old?.revision)return;
+          view=data;
+          paint();
+          if(automatic && $("library-form")){
+            if($("library-allow")) {
+              $("library-allow").checked=false;
+              $("library-save").disabled=true;
+            }
+            if(!alert.classList.contains("problem"))notice("Arşiv değişti. Kaydetmeden önce bilgileri kontrol et.");
+            return;
+          }
+          home();
+          if(data.cleanup_pending)notice("Değişiklik kaydedildi. Eski kopyanın temizlenmesi bekliyor.",true);
+          else if(kind)notice(kind==="remove"?"Kaynak silindi.":"Kaynak arşive kaydedildi.");
+          else if(automatic)notice("Arşiv değişti. Yeniden ara.");
+        }
+      } catch(e) {
+        if(active()){
+          if(kind==="open" || kind==="code" || kind==="search")content.replaceChildren();
+          notice(e.message,true);
+          if(!automatic && (kind==="fetch" || e.status===409))pending=true;
+        }
+      } finally {
+        if(issued===generation) {
+          busy=grid.inert=false;
+          if(!automatic && !search.hidden && panel.open)input.focus({preventScroll:true});
+          if(pending){pending=false;run(null,true);}
+        }
+      }
+    }
+    search.onsubmit=e=>{
+      e.preventDefault();
+      if(view && input.value.trim())run({kind:"search",query:input.value.trim()});
+    };
+    $("library-add").onclick=()=>{if(view && !busy)edit();};
+    $("library-close").onclick=()=>panel.close();
+    panel.onkeydown=e=>{
+      if(e.key==="Escape"){
+        e.preventDefault();
+        panel.close();
+      }
+    };
+    $("library-refresh").onclick=()=>run();
+    panel.onclose=()=>{
+      clear();
+      api("POST","/api/library/release",{}).catch(()=>{});
+    };
+    return {
+      open(){
+        if(!state.data?.workspace){openWorkspaceModal();return;}
+        clear();
+        $("library-path").textContent=shortPath(state.data.workspace);
+        panel.showModal();
+        run();
+      },
+      refresh:()=>run(null,true),
+      close:()=>{if(panel.open)panel.close();}
+    };
+  })();
+
+
   // ---- Modals ----
   function openModal(id) { $(id).classList.remove("hidden"); }
   function closeModal(id) { $(id).classList.add("hidden"); }
@@ -1872,6 +2160,7 @@
     es.addEventListener("tool", () => refreshBootstrap(true));
     es.addEventListener("message", () => refreshBootstrap(true));
     es.addEventListener("agents_changed", agents.refresh);
+    es.addEventListener("library_changed",library.refresh);
     es.addEventListener("state_changed", () => {
       refreshBootstrap(true);
       if (state.activeTab === "diff" && !state.committingStage) loadDiffTab();
@@ -1900,6 +2189,7 @@
       btn.onclick = () => switchTab(btn.dataset.view);
     });
     $("btn-agents").onclick = agents.open;
+    $("btn-library").onclick = library.open;
     $("btn-workspace").onclick = () => openWorkspaceModal();
     $("btn-model-pill").onclick = () => openSettingsModal();
     $("btn-settings").onclick = () => openSettingsModal();
@@ -1991,7 +2281,7 @@
 
     // Global keyboard shortcuts
     document.addEventListener("keydown", (e) => {
-      if ($("agent-panel").open) return;
+      if ($("agent-panel").open || $("library-panel").open) return;
       if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && ["p", "k"].includes(e.key.toLowerCase())) {
         e.preventDefault();

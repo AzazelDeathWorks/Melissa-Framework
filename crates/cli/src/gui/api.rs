@@ -63,6 +63,21 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("GET", "/api/bootstrap") => bootstrap(ctx).await,
         ("GET", "/api/status") => get_status(ctx).await,
         ("POST", "/api/agents") => agents(ctx, req).await,
+        ("POST", "/api/library") => library(ctx, req).await,
+        ("POST", "/api/library/release") => {
+            let cache = ctx.state.lock().await.library.clone();
+            let released = tokio::task::spawn_blocking(move || {
+                if let Ok(mut index) = cache.lock() {
+                    index.clear();
+                    true
+                } else {
+                    false
+                }
+            })
+            .await
+            .unwrap_or(false);
+            Response::ok(json!({"released":released}))
+        }
         ("POST", "/api/chat/send") => chat_send(ctx, req).await,
         ("POST", "/api/chat/stop") => chat_stop(ctx).await,
         ("POST", "/api/chat/mode") => chat_mode(ctx, req).await,
@@ -909,6 +924,7 @@ async fn chat_resume(ctx: Arc<SharedGui>, req: Request) -> Response {
     }
     if loaded.workspace != guard.workspace {
         guard.search = Arc::default();
+        guard.library = Arc::default();
         guard.workspace = loaded.workspace.clone();
     }
     guard.conversation = Some(loaded);
@@ -1896,6 +1912,7 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
     if guard.workspace.as_deref() != Some(abs.as_path()) {
         // A conversation and its drafts belong to the original project.
         guard.search = Arc::default();
+        guard.library = Arc::default();
         guard.notices.clear();
         guard.conversation = super::initial_conversation(&app, Some(&abs));
         guard.workspace = Some(abs.clone());
@@ -1921,9 +1938,22 @@ async fn workspace_search(ctx: Arc<SharedGui>, req: Request) -> Response {
         };
         (ws, guard.search.clone())
     };
+    if body
+        .get("workspace")
+        .is_some_and(|w| w != &json!(workspace))
+    {
+        return Response::error(409, "conflict", "Proje değişti. Aramayı yenile.");
+    }
     // Never hold the GUI state lock over a filesystem scan.
     let worker = search.clone();
+    let transient = body
+        .get("transient")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let result = tokio::task::spawn_blocking(move || {
+        if transient {
+            return super::search::transient(&workspace, &query);
+        }
         worker
             .try_lock()
             .map_err(|_| Error::Unavailable("Önceki arama henüz tamamlanmadı."))?
@@ -2014,6 +2044,12 @@ async fn workspace_file(ctx: Arc<SharedGui>, req: Request) -> Response {
     let Some(ws) = guard.workspace.clone() else {
         return Response::error(400, "usage", "Önce bir çalışma klasörü seç.");
     };
+    if req
+        .query_param("workspace")
+        .is_some_and(|expected| Some(expected) != ws.to_str())
+    {
+        return Response::error(409, "conflict", "Proje değişti. Aramayı yenile.");
+    }
     let Some(rel) = req.query_param("path").filter(|s| !s.is_empty()) else {
         return Response::error(400, "usage", "Dosya yolu gerekli.");
     };
@@ -2735,6 +2771,44 @@ async fn agents(ctx: Arc<SharedGui>, req: Request) -> Response {
                 ctx.emit("agents_changed", json!({}));
             }
             Response::ok(view)
+        }
+        Err(e) => Response::from_cli_error(e),
+    }
+}
+
+async fn library(ctx: Arc<SharedGui>, req: Request) -> Response {
+    use crate::library::{self, Operation, Request as Command};
+    let command = match library::parse(&req.body) {
+        Ok(command) => command,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let changed = matches!(
+        command,
+        Command::Use {
+            operation: Operation::Remove { .. }
+                | Operation::Import { .. }
+                | Operation::Fetch { .. },
+            ..
+        }
+    );
+    let (home, root, cache) = {
+        let state = ctx.state.lock().await;
+        let Some(root) = state.workspace.clone() else {
+            return Response::error(400, "usage", "Önce bir proje aç.");
+        };
+        (state.home.clone(), root, state.library.clone())
+    };
+    let result = library::handle(home, root.clone(), cache.clone(), command).await;
+    if changed {
+        ctx.emit("library_changed", json!({}));
+    }
+    if !Arc::ptr_eq(&ctx.state.lock().await.library, &cache) {
+        return Response::error(409, "conflict", "Arşiv kapandı veya proje değişti.");
+    }
+    match result {
+        Ok(mut value) => {
+            value["workspace"] = json!(root);
+            Response::ok(value)
         }
         Err(e) => Response::from_cli_error(e),
     }

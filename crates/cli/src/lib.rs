@@ -20,6 +20,7 @@ pub mod extensions;
 pub mod frontend;
 pub mod gui;
 pub mod instructions;
+mod library;
 pub mod maintenance;
 pub mod preparation;
 mod process_measurement;

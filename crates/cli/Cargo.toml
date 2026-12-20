@@ -16,6 +16,9 @@ melissa-local-store = { path = "../local-store" }
 melissa-repository = { path = "../repository" }
 melissa-code-quality = { path = "../code-quality" }
 serde.workspace = true
+rusqlite.workspace = true
+html5ever = "=0.40.1"
+robotstxt = "=0.3.0"
 serde_json.workspace = true
 blake3.workspace = true
 getrandom.workspace = true

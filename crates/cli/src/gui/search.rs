@@ -189,11 +189,31 @@ impl<const LIMIT: usize> Matches<LIMIT> {
 /// One-shot agents do not need a persistent copy of every file. Ranking
 /// and verified original excerpts are identical to the interactive index.
 pub(crate) fn search_once(repo: &Repository, query: &str) -> Result<Value> {
+    stream::<5>(repo, query)
+}
+
+/// Optional code results in the archive must not retain another full index.
+pub(super) fn transient(root: &Path, query: &str) -> Result<Value> {
+    let repo = Repository::open(
+        root,
+        Limits {
+            max_total_bytes: 32 * 1024 * 1024,
+            max_files: 20_000,
+            ..Limits::default()
+        },
+        vec![],
+    )?;
+    let mut value = stream::<MAX_RESULTS>(&repo, query)?;
+    value["truncated"] = value["more"].clone();
+    Ok(value)
+}
+
+fn stream<const N: usize>(repo: &Repository, query: &str) -> Result<Value> {
     let terms = query_terms(query)?;
     let phrase = terms.join(" ");
     let (snapshot, best) = repo.fold_snapshot(
         &AtomicBool::new(false),
-        Matches::<5>::default(),
+        Matches::<N>::default(),
         |best, path, bytes| {
             if let Some(doc) = fold_document(bytes) {
                 best.visit(path, &doc, &phrase, &terms);
@@ -239,6 +259,7 @@ mod tests {
         assert_eq!(view["hits"][1]["excerpt"], "NOT: İŞLEM");
         let repo = Repository::open(&root, Limits::default(), vec![]).unwrap();
         assert_eq!(search_once(&repo, "işlem").unwrap()["hits"], view["hits"]);
+        assert_eq!(transient(&root, "işlem").unwrap()["hits"], view["hits"]);
         let second = index.search(&root, "test").unwrap();
         assert_eq!(second["reindexed_files"], 0);
         assert_eq!(second["hits"][1]["excerpt"], "TEST B");

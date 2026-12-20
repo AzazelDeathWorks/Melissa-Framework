@@ -4,7 +4,7 @@ Bu sürümde koyu arayüz, Melissa komut satırı uygulamasının içinde gelir.
 
 ## İlk deneme
 
-Bu ajanlı Linux x86-64 paketi glibc 2.39 veya daha yeni sürüm ve libgcc_s gerektirir. `getconf GNU_LIBC_VERSION` ile cihazınızdaki sürümü kontrol edin. Deneme arşivini açın. Çıkardığınız klasörde aşağıdaki komutları çalıştırın. İlk denemede boş bir klasör ve ayrı bir Melissa veri dizini kullanıyoruz. Önemli projelerde yazma yetkisi vermeden önce [durum raporunu](STUDIO_PROGRESS_TR.md) okuyun.
+Bu Linux x86-64 paketi glibc 2.39 veya daha yeni sürüm ve libgcc_s gerektirir. `getconf GNU_LIBC_VERSION` ile cihazınızdaki sürümü kontrol edin. Deneme arşivini açın. Çıkardığınız klasörde aşağıdaki komutları çalıştırın. İlk denemede boş bir klasör ve ayrı bir Melissa veri dizini kullanıyoruz. Önemli projelerde yazma yetkisi vermeden önce [durum raporunu](STUDIO_PROGRESS_TR.md) okuyun.
 
 ```sh
 mkdir -p "$HOME/Melissa-Deneme"
@@ -21,6 +21,7 @@ Tarayıcının otomatik açılmasını istemiyorsanız `gui` sonrasına `--no-op
 3. **Ayarlar** içinden kendi yerel sunucunuzu veya sağlayıcınızı seçin. Yerel kullanımda yalnız cihazınıza bağlı adresi, sunucunun desteklediği protokolü, model adını ve gerçek sınırları girin. Model çağrısına ayrıca izin verin. Seçtiğiniz uzak sağlayıcı, sohbet ve izinli bağlamı alabilir.
 4. **Plan** kipinde inceleme başlatın. Uygulama öncesinde proje yolunu, dosyaları, komutları ve görev kimliğini inceleyin. Bilinmeyen fiyat, eksik ortam veya güncelliğini yitirmiş kaynak işlemi durdurabilir. Plan kipinde yazma kapalıdır. İzin verdiğiniz dosyaları ve kontrolleri uygulamak için normal sohbete dönün. Geliştirme sürümünü önce atılabilir bir projede deneyin.
 5. **Kişisel ajanlar** bölümünden kalıcı veya süreli bir ajan oluşturun. Arama, soru, özel not, iş bütçesi ve zamanlayıcı için [ajan kılavuzuna](STUDIO_AGENTS_TR.md) bakın.
+6. **Kaynak arşivi** içinden Kaynak ekle seçeneğine tıklayın. “Aralık ayında yedekleme başlar.” metnini “Takvim” adıyla kaydedin. `backup` aramasıyla Türkçe alıntıyı açın. [Belge güncelleme ve ağ izinleri](STUDIO_LIBRARY_TR.md) ayrı açıklanır.
 
 Aynı deneme alanına ikinci bir terminalden bir görev ekleyebilirsiniz. Görevler panelinde Yenile düğmesini kullanın.
 

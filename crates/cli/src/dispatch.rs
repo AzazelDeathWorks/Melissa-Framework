@@ -86,6 +86,20 @@ pub async fn run(options: &args::Options) -> Result<Value> {
     }
     let app = App::open(&home)?;
     match &options.command {
+        Command::Library { workspace, stdin } => {
+            use std::io::Read;
+            let request = if *stdin {
+                let mut raw = Vec::new();
+                io::stdin()
+                    .lock()
+                    .take(2 * 1024 * 1024 + 1)
+                    .read_to_end(&mut raw)?;
+                crate::library::parse(&raw)?
+            } else {
+                crate::library::Request::List {}
+            };
+            crate::library::handle(home, workspace.clone(), Default::default(), request).await
+        }
         Command::Agents { workspace, stdin } => {
             use std::io::Read;
             let request = if *stdin {

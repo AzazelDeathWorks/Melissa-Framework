@@ -93,6 +93,8 @@
             <button data-view="tasks"><span>Görevler</span><span id="task-count"></span></button>
             <button id="btn-agents"><span>Kişisel ajanlar</span>
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="5" width="12" height="9" rx="3"/><path d="M8 5V2M6 8v3m4-3v3"/><circle cx="8" cy="2" r="1"/></svg></button>
+            <button id="btn-library"><span>Kaynak arşivi</span>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M2 2v12M5 2v12M8 2v12M10.5 2l3.5 12M2 5h3M2 11h3"/></svg></button>
             <button data-view="files">Proje dosyaları</button>
             <button data-view="diff">Değişiklikler</button>
             <button data-view="status">Kaynak kullanımı</button>
@@ -241,6 +243,33 @@
   </div>
 
   <!-- Settings & Provider Modal -->
+  <dialog id="library-panel" aria-labelledby="library-title">
+    <div class="modal-header">
+      <div><h3 id="library-title">Kaynak arşivi</h3><div id="library-path" class="muted-xs"></div></div>
+      <div class="agent-actions">
+        <button id="library-refresh" class="btn btn-ghost btn-sm" title="Yalnızca bu cihazdaki listeyi yeniler">Yenile</button>
+        <button id="library-close" class="icon-btn" aria-label="Arşivi kapat">✕</button>
+      </div>
+    </div>
+    <div class="agent-grid" id="library-grid">
+      <section class="agent-sidebar" aria-label="Proje arşivi">
+        <button id="library-add" class="btn btn-secondary btn-full">+ Kaynak ekle</button>
+        <div id="library-list"></div>
+        <div class="agent-privacy"><span></span>Bu cihazda şifreli</div>
+      </section>
+      <section id="library-main" class="agent-main">
+        <form id="library-search" role="search">
+          <input id="library-query" aria-label="Arşivde ara" class="input" type="search" autocomplete="off" required maxlength="320" placeholder="Terim, hata kodu veya sürüm ara">
+          <button id="library-submit" class="btn btn-primary">Ara</button>
+          <label class="agent-check"><input id="library-code" type="checkbox">Proje dosyalarında da ara</label>
+        </form>
+        <div id="library-alert" role="status"></div>
+        <div id="library-content"></div>
+      </section>
+    </div>
+    <footer><span id="library-count"></span><span>Yerel arama · TR / EN</span></footer>
+  </dialog>
+
   <dialog id="agent-panel" aria-labelledby="agent-title">
     <div class="modal-header">
       <div><h3 id="agent-title">Kişisel ajanlar</h3><div id="agent-path" class="muted-xs"></div></div>

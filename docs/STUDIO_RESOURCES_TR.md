@@ -92,3 +92,25 @@ Deneme için ayrı bir veri dizini, llama.cpp b13526, iki CPU iş parçacığı,
 RSS bir sürecin bellekteki sayfalarını, PSS paylaşılan sayfaların oransal payını gösterir. Bu farklı zamanlardaki değerler toplanarak bir toplam tepe değeri elde edilemez. Tarayıcı ve model sunucusunun yükü çekirdekten belirgin şekilde büyüktür. Bu deney genel model kalitesini veya diğer uygulamalara göre token üstünlüğünü göstermez. Kaynaklar test projesiyle sınırlıdır.
 
 Tarayıcısız ayrı bir çalıştırmada Python test aracı, Melissa ve yerel model için strace ile gözlenen tüm IP hedefleri 127.0.0.1 ve ::1 oldu. Bu işlem ağ adreslerini denetler. Ağ bayt bütçesini, ayrı çalışan bilinmeyen sağlayıcıları veya tüm makineyi kapsamaz. Chromium kontrollerinde test sayfasından başka bir adrese giden istek görülmedi. Ölçümlerin tekrar komutları [kişisel ajan kılavuzunda](STUDIO_AGENTS_TR.md) yer alır.
+
+## Şifreli arşiv ve proje araması · Linux x86-64
+
+Aynı Linux ortamında Rust 1.98.0 ile iki optimize edilmiş arşiv derlemesini üçer kez çalıştırdık. İlk derleme arşivi kapatınca SQLite dizinini kapatıyordu. Bellek ayırıcı boş sayfaları işlemde tutabiliyordu. İkinci derlemede Linux glibc üzerinde boş sayfalar geri isteniyor. Arşiv içinden isteğe bağlı proje taraması dosyaları tek tek işliyor. Her konum kaydı 16 bayttan 12 bayta indi. İki derleme arasında sözlük de genişledi. Sonuçlar birlikte yapılan değişikliklere aittir.
+
+Veri setinde 40 farklı kaynakta 100.000 paragraf var. Ayıklanmış metin 9.561.150 bayt. Şifrelenmiş dosyaların toplamı 9.574.445 bayt. Karşılaştırmada üç çalıştırmanın ortanca değeri kullanıldı. RSS yalnız Melissa hizmeti içindir. Tarayıcı, model ve sanal makine bu yük testinde başlatılmadı.
+
+| Ölçüm | İlk arşiv derlemesi | Son derleme |
+| --- | ---: | ---: |
+| İlk sorgudan hemen sonra RSS | 33,1 MiB | 31,1 MiB |
+| Yalnız arşiv, kapattıktan iki saniye sonra RSS | 29,4 MiB | 15,8 MiB |
+| Arşiv ve 24 MiB projede arama bitiminde tepe RSS | 59,9 MiB | 33,0 MiB |
+| Birlikte arama sonrası arşiv kapalı, iki saniye sonra RSS | 57,8 MiB | 17,0 MiB |
+| İlk sorgu ve dizini kurma | 442,4 ms | 410,5 ms |
+| Sıcak sorgu p95 | 1,75 ms | 2,23 ms |
+| İsteğe bağlı proje taraması | 166,8 ms | 23,2 ms |
+
+Arşiv kapandıktan sonraki RSS yalnız arşivde %46,4, arşiv ve kod birlikte arandığında %70,6 düştü. Üç çalıştırmada geniş kelime sorgularının en yavaşı 50,1 ms sürdü. Ölçümler makine yüküne duyarlıdır. 240 sorgu ile 200 kaynak açma işlemi birlikte 570 ms işlemci süresi, 100.673.154 bayt mantıksal okuma ve 0 bayt çekirdek yazma sayacı artışı gösterdi. Okumalar dosya sistemi önbelleğinden gelebilir. Kapattıktan sonra iki saniyelik boşta CPU artışı 0 ms. Örnekleme anında alt süreç görülmedi. strace bağlantı ve gönderim izinde yalnız 127.0.0.1 görüldü. Web güncellemesi ayrı bir deneyde çalıştırıldı.
+
+Ayrı başlangıç denemesinde üç çalıştırmanın ortancası 9,494 ms, iki saniye sonraki RSS 10,1 MiB, iş parçacığı sayısı 3. 48 MiB dosyalı görev hazırlığında tepe RSS 17,2 MiB. Arşiv ve kod bir aradayken test sınırları kapattıktan sonra 22 MiB ve yeniden açma dahil tepe 48 MiB. Bunlar bu sabit yük için geri gidiş denetimidir. Her cihazda genel üst sınır taahhüdü yoktur.
+
+[Komutlar ve kapsam](STUDIO_LIBRARY_TR.md). Ham günlüklerde ilk derleme için 1–3, son derleme için 10–12 numaralı kayıtlar ve ikili dosyaların SHA-256 özetleri bulunur. p95, her turdaki 240 sıcak sorgunun yüzde 95 değerlerinin ortancasıdır. Benzetim verileri anlam modeli veya bağımsız kullanıcı sorgularındaki başarıyı kanıtlamaz.
