@@ -1,0 +1,379 @@
+use melissa_cli::gui::{self, GuiServer};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+async fn raw_http(port: u16, raw: &str) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect loopback");
+    stream.write_all(raw.as_bytes()).await.expect("write");
+    stream.flush().await.expect("flush");
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.expect("read");
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, head.to_owned(), body.to_owned())
+}
+
+async fn api_json(
+    server: &GuiServer,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let payload = body.map(|b| b.to_string()).unwrap_or_default();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-Melissa-Token: {tok}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{payload}",
+        port = server.port,
+        tok = server.token,
+        len = payload.len()
+    );
+    let (status, _head, body_str) = raw_http(server.port, &req).await;
+    let parsed = serde_json::from_str(&body_str).unwrap_or(json!({ "raw": body_str }));
+    (status, parsed)
+}
+
+async fn spawn_mock_openai() -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 65536];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                if first.contains("/models") {
+                    let body = json!({
+                        "object": "list",
+                        "data": [
+                            { "id": "mock-coder-v1", "object": "model", "context_length": 65536 }
+                        ]
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                // Chat completions SSE stream
+                let sse = concat!(
+                    "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"mock-coder-v1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Merhaba \"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"mock-coder-v1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Melissa GUI!\"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"mock-coder-v1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":8,\"total_tokens\":50}}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    sse.len(),
+                    sse
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    (port, handle)
+}
+
+#[tokio::test]
+async fn gui_security_host_origin_token_and_path_traversal() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("hello.rs"), "fn main() {}\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("secret_outside.txt");
+        std::fs::write(&outside, "DO_NOT_READ").unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("escape_link.txt")).unwrap();
+    }
+
+    let server = gui::start_server(&home, Some(&workspace), 0)
+        .await
+        .expect("start gui server");
+
+    // 1. Evil Host rejected (DNS rebinding protection)
+    let (status, _, _) = raw_http(
+        server.port,
+        "GET /api/bootstrap HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(status, 403, "evil Host must be rejected with 403");
+
+    // 2. Evil Origin rejected (CSRF protection)
+    let (status, _, _) = raw_http(
+        server.port,
+        &format!(
+            "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://evil.example.com\r\nX-Melissa-Token: {}\r\nConnection: close\r\n\r\n",
+            server.port, server.token
+        ),
+    )
+    .await;
+    assert_eq!(
+        status, 403,
+        "cross-origin request must be rejected with 403"
+    );
+
+    // 3. Missing / wrong token rejected with 401
+    let (status, _, _) = raw_http(
+        server.port,
+        &format!(
+            "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            server.port
+        ),
+    )
+    .await;
+    assert_eq!(status, 401, "missing token must be rejected with 401");
+
+    let (status, _, _) = raw_http(
+        server.port,
+        &format!(
+            "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Melissa-Token: wrong-token\r\nConnection: close\r\n\r\n",
+            server.port
+        ),
+    )
+    .await;
+    assert_eq!(status, 401, "wrong token must be rejected with 401");
+
+    // 4. Static assets served with security headers
+    let (status, head, body) = raw_http(
+        server.port,
+        &format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            server.port
+        ),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(head.contains("X-Content-Type-Options: nosniff"));
+    assert!(head.contains("Content-Security-Policy:"));
+    assert!(body.contains("Melissa"));
+
+    // 5. Workspace traversal rejected
+    let (status, _) = api_json(&server, "GET", "/api/workspace/tree?path=..", None).await;
+    assert_eq!(status, 400);
+    let (status, _) = api_json(
+        &server,
+        "GET",
+        "/api/workspace/file?path=../secret_outside.txt",
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // 6. Symlink omitted from tree and rejected on read
+    let (status, tree) = api_json(&server, "GET", "/api/workspace/tree", None).await;
+    assert_eq!(status, 200);
+    let entries = tree["data"]["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["name"] == "hello.rs"));
+    assert!(!entries.iter().any(|e| e["name"] == "escape_link.txt"));
+
+    #[cfg(unix)]
+    {
+        let (status, _) = api_json(
+            &server,
+            "GET",
+            "/api/workspace/file?path=escape_link.txt",
+            None,
+        )
+        .await;
+        assert_ne!(
+            status, 200,
+            "symlink outside workspace must not be readable"
+        );
+    }
+
+    // 7. Normal file readable
+    let (status, file) = api_json(&server, "GET", "/api/workspace/file?path=hello.rs", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(file["data"]["content"], "fn main() {}\n");
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn gui_end_to_end_provider_chat_streaming_plan_queue_and_redaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("README.md"), "# Demo\n").unwrap();
+
+    let (mock_port, mock_handle) = spawn_mock_openai().await;
+    let server = gui::start_server(&home, Some(&workspace), 0)
+        .await
+        .expect("start gui server");
+
+    // 1. Save provider with stored secret credential
+    let secret_key = "test-placeholder-not-a-secret";
+    let (status, saved) = api_json(
+        &server,
+        "POST",
+        "/api/settings/provider/save",
+        Some(json!({
+            "provider_id": "mock-openai",
+            "protocol": "openai_chat_completions",
+            "base_url": format!("http://127.0.0.1:{mock_port}/v1"),
+            "credential_mode": "stored",
+            "api_key": secret_key,
+            "model": "mock-coder-v1",
+            "context_tokens": 65536,
+            "max_output_tokens": 4096,
+            "json_object": true,
+            "api_consent": true
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "save provider failed: {saved}");
+
+    // 2. Verify secret never appears in bootstrap or status
+    let (status, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    assert_eq!(status, 200);
+    let boot_str = boot.to_string();
+    assert!(
+        !boot_str.contains(secret_key),
+        "API key must NEVER leak to GUI bootstrap!"
+    );
+    assert_eq!(boot["data"]["settings"]["credential"]["mode"], "stored");
+    assert_eq!(boot["data"]["preferences"]["api_consent"], true);
+
+    // 3. Probe & fetch models from mock server
+    let (status, probe) = api_json(
+        &server,
+        "POST",
+        "/api/settings/provider/probe",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200, "probe failed: {probe}");
+    assert_eq!(probe["data"]["reachable"], true);
+
+    let (status, models) = api_json(
+        &server,
+        "POST",
+        "/api/settings/provider/models",
+        Some(json!({ "index": 0 })),
+    )
+    .await;
+    assert_eq!(status, 200, "models failed: {models}");
+    assert_eq!(models["data"]["models"][0]["id"], "mock-coder-v1");
+
+    // 4. Toggle Plan mode & back
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/chat/mode",
+        Some(json!({ "plan": true })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    assert_eq!(boot["data"]["active_conversation"]["plan"], true);
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/chat/mode",
+        Some(json!({ "plan": false })),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    // 5. Queue add & clear
+    let (status, q) = api_json(
+        &server,
+        "POST",
+        "/api/chat/queue/add",
+        Some(json!({ "text": "sıradaki iş" })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(q["data"]["queue"].as_array().unwrap().len(), 1);
+    let (status, q) = api_json(&server, "POST", "/api/chat/queue/clear", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert!(q["data"]["queue"].as_array().unwrap().is_empty());
+
+    // 6. Send real chat message -> streams from mock server -> finishes and persists
+    let (status, sent) = api_json(
+        &server,
+        "POST",
+        "/api/chat/send",
+        Some(json!({ "text": "Selam Melissa" })),
+    )
+    .await;
+    assert_eq!(status, 200, "chat send failed: {sent}");
+
+    let mut reply = String::new();
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (_, b) = api_json(&server, "GET", "/api/bootstrap", None).await;
+        if b["data"]["active_job"].is_null() {
+            if let Some(msgs) = b["data"]["active_conversation"]["messages"].as_array() {
+                if let Some(last) = msgs.iter().rev().find(|m| m["role"] == "assistant") {
+                    reply = last["text"].as_str().unwrap_or("").to_owned();
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(reply, "Merhaba Melissa GUI!");
+
+    // 7. Draft persistence & new/resume conversation
+    let (_, boot_before) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    let first_conv_id = boot_before["data"]["active_conversation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/chat/draft",
+        Some(json!({ "draft": "taslak metin" })),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    let (status, _) = api_json(&server, "POST", "/api/chat/new", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/chat/resume",
+        Some(json!({ "id": first_conv_id })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, boot_resumed) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    assert_eq!(
+        boot_resumed["data"]["active_conversation"]["draft"],
+        "taslak metin"
+    );
+
+    // 8. Graceful shutdown via API
+    let (status, _) = api_json(&server, "POST", "/api/shutdown", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    let _ = tokio::time::timeout(Duration::from_secs(3), server.shutdown()).await;
+    mock_handle.abort();
+}

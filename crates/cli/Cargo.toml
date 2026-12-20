@@ -27,7 +27,7 @@ melissa-build-test = { path = "../build-test" }
 melissa-container-executor = { path = "../container-executor" }
 melissa-web-development = { path = "../web-development" }
 melissa-execution-broker = { path = "../execution-broker" }
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "signal"] }
 zeroize.workspace = true
 url.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Memory", "Win32_System_DataExchange"] }

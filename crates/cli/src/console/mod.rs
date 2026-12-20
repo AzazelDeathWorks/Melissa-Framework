@@ -1,12 +1,12 @@
 //! Single terminal product surface. Legacy structured task commands remain
 //! available to automation; interactive users work in one conversation.
-mod chat;
-mod commands;
-mod configure;
-mod execution;
+pub(crate) mod chat;
+pub(crate) mod commands;
+pub(crate) mod configure;
+pub(crate) mod execution;
 mod interactions;
-mod settings;
-mod status;
+pub(crate) mod settings;
+pub(crate) mod status;
 mod transcript;
 mod ui;
 use crate::{
@@ -234,7 +234,7 @@ impl Job {
         Ok(())
     }
 }
-fn open_app(home: &Path) -> Result<App> {
+pub(crate) fn open_app(home: &Path) -> Result<App> {
     if !home.join("home.json").is_file() {
         App::init(home)?;
     }

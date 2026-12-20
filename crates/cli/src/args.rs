@@ -97,6 +97,11 @@ pub enum Command {
     Session {
         workspace: Option<PathBuf>,
     },
+    Gui {
+        workspace: Option<PathBuf>,
+        port: Option<u16>,
+        open: bool,
+    },
     Init,
     Profiles,
     Doctor,
@@ -233,6 +238,50 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
             let mut f = flags(&mut a, &["--workspace"])?;
             Command::Session {
                 workspace: f.remove("--workspace").map(PathBuf::from),
+            }
+        }
+        "gui" => {
+            if json {
+                return Err(Error::Usage("GUI modu --json ile kullanılamaz."));
+            }
+            let mut workspace = None;
+            let mut port = None;
+            let mut open = true;
+            let mut seen = BTreeSet::new();
+            while let Some(flag) = a.next() {
+                let flag = text(flag)?;
+                match flag.as_str() {
+                    "--workspace" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        workspace = Some(PathBuf::from(
+                            a.next().ok_or(Error::Usage("--workspace değeri eksik."))?,
+                        ));
+                    }
+                    "--port" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        let raw = text(a.next().ok_or(Error::Usage("--port değeri eksik."))?)?;
+                        let parsed = raw.parse::<u16>().map_err(|_| {
+                            Error::Usage("--port geçerli bir port (0-65535) olmalı.")
+                        })?;
+                        port = Some(parsed);
+                    }
+                    "--no-open" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        open = false;
+                    }
+                    _ => return Err(Error::Usage("Bilinmeyen gui seçeneği.")),
+                }
+            }
+            Command::Gui {
+                workspace,
+                port,
+                open,
             }
         }
         "init" => Command::Init,

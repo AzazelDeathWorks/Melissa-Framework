@@ -216,7 +216,7 @@ impl Conversation {
         )
     }
 }
-pub(super) fn session_lock(app: &App, c: &Conversation) -> Result<fs::File> {
+pub(crate) fn session_lock(app: &App, c: &Conversation) -> Result<fs::File> {
     let directory = c.directory(app);
     safe_path(&directory)?;
     fs::create_dir_all(&directory)?;

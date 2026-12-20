@@ -334,13 +334,50 @@ pub(crate) async fn provider(ui: &mut Ui, app: &App, existing: Option<Settings>)
     settings::save_provider(app, settings)?;
     ui.print("Sağlayıcı kaydedildi. Bağlantı ve model yetenekleri henüz canlı doğrulanmadı.")
 }
-#[derive(Clone)]
-struct ModelInfo {
-    id: String,
-    context: Option<u64>,
-    output: Option<u64>,
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct ModelInfo {
+    pub id: String,
+    pub context: Option<u64>,
+    pub output: Option<u64>,
 }
-async fn models(settings: &Settings) -> Result<Vec<ModelInfo>> {
+pub(crate) async fn probe_endpoint(settings: &Settings) -> Result<(bool, Option<u16>, String)> {
+    let endpoint = settings.endpoint_with_key(settings.key()?)?;
+    let mut url = endpoint.url.clone();
+    let path = url.path().trim_end_matches('/');
+    let prefix = path
+        .strip_suffix("chat/completions")
+        .or_else(|| path.strip_suffix("responses"))
+        .or_else(|| path.strip_suffix("messages"))
+        .ok_or(Error::Usage("Model listesi adresi belirlenemedi."))?;
+    url.set_path(&format!("{prefix}models"));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| Error::Io)?;
+    match endpoint.authorize(client.get(url)).send().await {
+        Ok(response) if response.status().is_success() => Ok((
+            true,
+            Some(response.status().as_u16()),
+            "Model listesi bağlantısı başarılı. Bu kontrol model üretimini veya araç yeteneklerini doğrulamaz.".into(),
+        )),
+        Ok(response) => Ok((
+            false,
+            Some(response.status().as_u16()),
+            format!(
+                "Bağlantı HTTP {} döndürdü. 401/403: anahtar/yetki; 404: bu sağlayıcı model listelemeyi desteklemeyebilir. Model çağrısı yapılmadı.",
+                response.status().as_u16()
+            ),
+        )),
+        Err(_) => Ok((
+            false,
+            None,
+            "Sunucuya bağlanılamadı. Adresi ve ağ erişimini kontrol et; anahtar hata metnine eklenmedi.".into(),
+        )),
+    }
+}
+pub(crate) async fn models(settings: &Settings) -> Result<Vec<ModelInfo>> {
     use futures_util::StreamExt;
     let endpoint = settings.endpoint_with_key(settings.key()?)?;
     let mut url = endpoint.url.clone();
