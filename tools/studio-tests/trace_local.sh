@@ -8,12 +8,12 @@ case "${1:-model}" in
             : "${LLAMA_SERVER:?Provide LLAMA_SERVER}"
             : "${EMBED_GGUF:?Provide EMBED_GGUF}"
             : "${EMBED_FORMAT:?Provide EMBED_FORMAT}" ;;
-  model) unset STUDIO_TRACE_LIBRARY
+  model|answer) export STUDIO_TRACE_LIBRARY="${1:-model}"
          : "${LOCAL_GGUF:?Provide LOCAL_GGUF}"
          : "${LLAMA_SERVER:?Provide LLAMA_SERVER}" ;;
   *) exit 2 ;;
 esac
-unset STUDIO_AGENT_BROWSER
+unset STUDIO_AGENT_BROWSER STUDIO_ANSWER_BROWSER
 python3 -B - <<'PY'
 import collections
 import ipaddress
@@ -27,7 +27,7 @@ import tempfile
 with tempfile.TemporaryDirectory() as d:
     trace=pathlib.Path(d)/"connections"
     mode=os.environ.get("STUDIO_TRACE_LIBRARY","model")
-    script={"library":"library_quality.py","semantic":"semantic_quality.py","model":"local_model.py"}[mode]
+    script={"answer":"answer_model.py","library":"library_quality.py","semantic":"semantic_quality.py","model":"local_model.py"}[mode]
     raw=subprocess.check_output(["strace","-f","-qq","-e","trace=connect,sendto,sendmsg,sendmmsg",
         "-s","0","-o",trace,"python3","-B","tools/studio-tests/"+script],timeout=155)
     report=json.loads(raw)
@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory() as d:
     print(json.dumps(dict(method="strace -f connect/sendto/sendmsg/sendmmsg -s 0",
         processes={"library":"library benchmark and Melissa service",
             "semantic":"local embedding server, Melissa service and semantic benchmark",
+            "answer":"archive answer test, local text model server, Melissa CLI and GUI service, no browser",
             "model":"temporary test, local model server, Melissa CLI and GUI service, no browser"}[mode],
         binary_sha256=report["binary_sha256"],weights_sha256=report.get("weights_sha256",report.get("model_sha256")),
         expected_code_present=report.get("expected_code_present"),corpus_sha256=report.get("corpus_sha256"),

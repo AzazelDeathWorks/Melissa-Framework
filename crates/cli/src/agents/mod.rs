@@ -1,6 +1,6 @@
 //! Personal agents are small encrypted records. No per-agent thread or model.
 //! Only local reads can be scheduled. Each inference is a separate manual action.
-mod local;
+pub(crate) mod local;
 #[cfg(test)]
 mod tests;
 

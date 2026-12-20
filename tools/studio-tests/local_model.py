@@ -22,7 +22,7 @@ def stats(proc):
     for name in ("status", "io"):
         for line in (root / name).read_text().splitlines():
             key, _, val = line.partition(":")
-            if key in ("VmRSS", "VmHWM", "Threads", "rchar", "wchar"):
+            if key in ("VmRSS", "VmHWM", "Threads", "rchar", "wchar", "read_bytes", "write_bytes"):
                 fields[key] = int(val.split()[0])
     times = (root / "stat").read_text().rsplit(")", 1)[1].split()
     fields["cpu_ms"] = sum(map(int, times[11:13])) * 1000 // os.sysconf("SC_CLK_TCK")
@@ -36,9 +36,9 @@ def stats(proc):
     return fields
 
 @contextmanager
-def launch(cmd, cwd, pipe=False):
+def launch(cmd, cwd, pipe=False, env=None):
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE if pipe else subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, text=True)
+                            stderr=subprocess.DEVNULL, text=True, env=env)
     try:
         yield proc
     finally:

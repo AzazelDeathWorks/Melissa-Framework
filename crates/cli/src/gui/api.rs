@@ -2723,14 +2723,15 @@ async fn library(ctx: Arc<SharedGui>, req: Request) -> Response {
         Command::Use {
             operation: Operation::Remove { .. }
                 | Operation::Import { .. }
-                | Operation::Fetch { .. },
+                | Operation::Fetch { .. }
+                | Operation::Answer { .. },
             ..
         }
     );
-    let hybrid = matches!(
+    let inference = matches!(
         &command,
         Command::Use {
-            operation: Operation::Hybrid { .. },
+            operation: Operation::Hybrid { .. } | Operation::Answer { .. },
             ..
         }
     );
@@ -2749,8 +2750,8 @@ async fn library(ctx: Arc<SharedGui>, req: Request) -> Response {
     let mut shutdown = ctx.shutdown.subscribe();
     let result = tokio::select! {
         biased;
-        _=cancelled.changed(), if hybrid => return Response::error(409,"conflict","Anlam araması durduruldu."),
-        _=shutdown.changed(), if hybrid => return Response::error(409,"conflict","Studio kapatılıyor."),
+        _=cancelled.changed(), if inference => return Response::error(409,"conflict","Yerel model işlemi durduruldu."),
+        _=shutdown.changed(), if inference => return Response::error(409,"conflict","Studio kapatılıyor."),
         result=library::handle(home, root.clone(), cache.clone(), command)=>result,
     };
     if changed {

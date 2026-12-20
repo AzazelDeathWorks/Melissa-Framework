@@ -1755,6 +1755,72 @@
         if(confirm("“"+s.title+"” bu projenin arşivinden silinsin mi?"))run({kind:"remove",id:s.id});
       };
     }
+    function ask(hit,back) {
+      const model=view.answer_model;
+      if(!model)return;
+      notice();
+      search.hidden=true;
+      select(hit.id);
+      content.innerHTML=`<div class="agent-between"><h3>Alıntıya sor</h3>
+        <button id="library-return" class="btn btn-ghost btn-sm">Sonuçlara dön</button></div>
+        <p>${esc(hit.title)}${hit.version?" · "+esc(hit.version):""} · Satır ${hit.line}</p>
+        <pre dir="auto"></pre>
+        <form id="library-question-form" autocomplete="off">
+          <label>Sorun<input required class="input" id="library-question" maxlength="320"></label>
+          <fieldset>
+            <legend>Tek seferlik izin</legend>
+            <strong>${esc(model.model)} · 127.0.0.1:${model.port}</strong>
+            <p>Model, yukarıdaki metinden kısa bir alıntı seçer. En fazla ${model.max_tokens} çıktı tokenı kullanır. Yalnız güvendiğin bir yerel sunucuya izin ver.</p>
+            <label class="agent-check"><input id="library-answer-grant" type="checkbox" required>Bu soruyu ve gösterilen alıntıyı bu modele göndermeyi onaylıyorum.</label>
+          </fieldset>
+          <div class="agent-actions"><button id="library-answer-submit" class="btn btn-primary" disabled>Yerel modele sor</button></div>
+        </form>`;
+      content.querySelector("pre").textContent=hit.excerpt;
+      const question=$("library-question"), grant=$("library-answer-grant"), submit=$("library-answer-submit");
+      question.value=input.value.trim();
+      question.oninput=()=>{grant.checked=false;submit.disabled=true;};
+      grant.onchange=()=>{submit.disabled=!grant.checked||!question.value.trim();};
+      $("library-return").onclick=()=>{search.hidden=false;back();};
+      $("library-question-form").onsubmit=e=>{
+        e.preventDefault();
+        if(!grant.checked||!question.value.trim()||busy)return;
+        grant.checked=false;
+        submit.disabled=true;
+        const {id,digest,offset,line,excerpt}=hit;
+        run({kind:"answer",request:{model_id:model.id,id,digest,offset,line,excerpt,
+          question:question.value.trim(),allow_once:true}});
+      };
+      question.focus({preventScroll:true});
+    }
+    function renderAnswer(data,question) {
+      const {answer,citation:c}=data;
+      const source=view.sources.find(s=>s.id===c.id && s.digest===c.digest);
+      if(!source)throw Error("Kaynak değişti. Yeniden ara.");
+      view.revision=data.revision;
+      select(c.id);
+      notice();
+      search.hidden=false;
+      content.innerHTML=`<section class="library-answer" aria-live="polite">
+        <div class="library-label">YEREL MODEL · ${esc(data.model)}</div>
+        <h3 dir="auto">${esc(question)}</h3>
+        ${answer?`<blockquote dir="auto" id="library-answer-text">${esc(answer.text)}</blockquote>`:
+          '<p id="library-no-answer">Model bu metinden doğrulanabilen bir yanıt seçemedi. Başka bir alıntı deneyebilirsin.</p>'}
+        <p>${data.input_tokens} girdi · ${data.output_tokens} çıktı tokenı</p></section>
+        <button id="library-citation" class="agent-source">
+          <strong>${esc(source.title)}${source.version?" · "+esc(source.version):""} · Satır ${c.line}</strong>
+          <code dir="auto"></code><span>Kaynağı aç →</span>
+        </button>
+        <p>Alıntının kaynakta geçtiği kontrol edilir. Soruna uygunluğunu bağlamıyla birlikte değerlendir.</p>`;
+      const code=$("library-citation").querySelector("code");
+      if(answer) {
+        const bytes=new TextEncoder().encode(c.excerpt), n=answer.offset-c.offset;
+        const start=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,n)).length;
+        const mark=document.createElement("mark");
+        mark.textContent=answer.text;
+        code.append(c.excerpt.slice(0,start),mark,c.excerpt.slice(start+answer.text.length));
+      } else code.textContent=c.excerpt;
+      $("library-citation").onclick=()=>read(source,c.offset);
+    }
     function results(data,files) {
       select(null);
       content.innerHTML=`<div class="agent-between"><h3>Arşivde ${data.hits.length} sonuç</h3>
@@ -1780,8 +1846,18 @@
           <code>${esc(hit.excerpt)}</code>
           <span>Satır ${hit.line} · ${esc(match)} · ${hit.url?esc(hit.url):"Yerel kopya"}</span>`;
         card.onclick=()=>read(hit,hit.offset);
-        content.append(card);
+        if(view.answer_model) {
+          const group=document.createElement("div"), button=document.createElement("button");
+          group.className="library-result";
+          button.className="btn btn-secondary btn-sm library-ask";
+          button.textContent="Alıntıya sor";
+          button.onclick=()=>ask(hit,()=>results(data,files));
+          group.append(card,button);
+          content.append(group);
+        } else content.append(card);
       }
+      if(data.hits.length && !view.answer_model)content.insertAdjacentHTML("beforeend",
+        "<p>Alıntıya soru sormak için Ayarlar bölümünden ücretsiz, anahtarsız bir yerel sohbet modeli seç ve API kullanımını onayla.</p>");
       if(!files)return;
       content.insertAdjacentHTML("beforeend",`<h3>Projede ${files.hits.length}${files.truncated?"+":""} sonuç</h3>`);
       for(const hit of files.hits) {
@@ -1807,11 +1883,12 @@
       busy=true;
       if(!automatic){
         grid.inert=true;
-        cancel.hidden=kind!=="hybrid";
-        $("library-refresh").hidden=kind==="hybrid";
-        if(kind==="hybrid"){
+        const inference=kind==="hybrid"||kind==="answer";
+        cancel.hidden=!inference;
+        $("library-refresh").hidden=inference;
+        if(inference){
           content.replaceChildren();
-          notice("Seçtiğin yerel model belgeleri karşılaştırıyor…");
+          notice(kind==="answer"?"Yerel model alıntıyı okuyor…":"Seçtiğin yerel model belgeleri karşılaştırıyor…");
           alert.scrollIntoView({block:"nearest"});
         } else notice(kind==="fetch"?"Web belgesi alınıyor…":kind==="search"?"Yerel dizin aranıyor…":"");
       }
@@ -1845,6 +1922,8 @@
             if(kind==="hybrid")resetMode();
             results(data,files);
           }
+        } else if(kind==="answer") {
+          renderAnswer(data,operation.request.question);
         } else if(kind==="open") {
           renderSourcePage(data);
         } else {
@@ -1862,13 +1941,17 @@
           home();
           if(data.cleanup_pending)notice("Değişiklik kaydedildi. Eski kopyanın temizlenmesi bekliyor.",true);
           else if(kind)notice(kind==="remove"?"Kaynak silindi.":"Kaynak arşive kaydedildi.");
-          else if(automatic)notice("Arşiv değişti. Yeniden ara.");
+          else if(automatic && !alert.classList.contains("problem"))notice("Arşiv değişti. Yeniden ara.");
         }
       } catch(e) {
         if(active()){
           if(kind==="open" || kind==="code" || kind==="search" || kind==="hybrid")content.replaceChildren();
+          if(kind==="answer"){
+            search.hidden=false;
+            home();
+          }
           notice(e.message,true);
-          if(!automatic && (kind==="fetch" || e.status===409))pending=true;
+          if(!automatic && (kind==="fetch" || kind==="answer" || e.status===409))pending=true;
         }
       } finally {
         if(issued===generation) {

@@ -93,7 +93,7 @@ impl Cache {
         });
     }
     fn prepare(&mut self, archive: &Archive, cat: &Catalog) -> Result<bool> {
-        let key = crate::digest(&crate::app::bytes(&(&archive.project, cat))?);
+        let key = index_key(archive, cat)?;
         let cold = self.index.as_ref().is_none_or(|i| i.key != key);
         if cold {
             self.clear();
@@ -114,6 +114,15 @@ impl Cache {
         Ok(json!({"hits":hits,"cold":cold,"passages":index.marks.len(),
             "revision":cat.revision,"project":archive.project,"network_calls":0,"model_calls":0}))
     }
+}
+
+// One-shot authorizations advance the revision even without an edit.
+// Keep the warm index only if every selected source and its order are identical.
+fn index_key(archive: &Archive, cat: &Catalog) -> Result<String> {
+    Ok(crate::digest(&crate::app::bytes(&(
+        &archive.project,
+        &cat.sources,
+    ))?))
 }
 
 fn db_error(_: rusqlite::Error) -> Error {

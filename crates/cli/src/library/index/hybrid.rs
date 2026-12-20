@@ -354,7 +354,7 @@ impl Job {
             };
             guard.arm(&job.cache, Duration::from_secs(120));
             let index = guard.index.as_mut().ok_or(STALE)?;
-            if index.key != digest(&bytes(&(&archive.project, &cat))?) {
+            if index.key != super::index_key(&archive, &cat)? {
                 return Err(STALE);
             }
             work(&archive, &cat, index, cold)

@@ -1255,3 +1255,13 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
   #library-panel .modal-header > div:first-child { overflow:hidden; }
   #library-budget { max-width:50%; }
 }
+.library-result { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+.library-result .library-ask { justify-self:end; }
+#library-question-form .agent-check input { flex:none; }
+.library-answer { padding:18px; background:var(--bg-surface); border:1px solid var(--border); border-radius:12px; }
+.library-answer blockquote { margin:16px 0; border-left:2px solid var(--accent); padding-left:14px; font-size:19px; line-height:1.5; color:#d8d3ff; white-space:pre-wrap; }
+#library-citation mark { color:inherit; background:#7563e35c; border-radius:3px; }
+#library-citation code { white-space:pre-wrap; }
+#library-no-answer { padding-block:12px; }
+#library-question-form input { min-width:0; }
+#library-panel #library-return { white-space:normal; }

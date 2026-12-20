@@ -1,5 +1,6 @@
 //! Explicitly imported project documents. Only a separate, one-shot fetch
 //! command has network access. An archive never acquires a tool permission.
+mod answer;
 mod index;
 #[cfg(test)]
 mod tests;
@@ -94,6 +95,9 @@ pub(crate) enum Operation {
     Hybrid {
         query: String,
         embedding: index::hybrid::Options,
+    },
+    Answer {
+        request: answer::Question,
     },
     Open {
         id: String,
@@ -241,7 +245,7 @@ impl<'a> Archive<'a> {
     }
     fn view(&self, cat: &Catalog) -> Value {
         json!({"project":self.project,"revision":cat.revision,"sources":cat.sources,"bytes":cat.volume(),"max_bytes":MAX_VOLUME,
-            "max_sources":MAX_SOURCES,"network_default":false})
+            "max_sources":MAX_SOURCES,"network_default":false,"answer_model":answer::available(self.app)})
     }
     // Delete only authenticated, superseded bodies. A crash can leave an
     // unreferenced body but never a catalog referring to a partial file.
@@ -397,7 +401,9 @@ fn local(app: &App, root: &Path, cache: &mut Cache, req: Request) -> Result<Valu
             let text = archive.read(src)?;
             index::excerpt(src, &text, offset)
         }
-        Operation::Hybrid { .. } => Err(Error::Denied("Model onayı gerekli.")),
+        Operation::Hybrid { .. } | Operation::Answer { .. } => {
+            Err(Error::Denied("Model onayı gerekli."))
+        }
         Operation::Fetch { .. } => {
             Err(Error::Denied("Ağ işlemi için tek kullanım izni gerekiyor."))
         }
@@ -413,6 +419,14 @@ pub(crate) async fn handle(
     cache: Arc<Mutex<Cache>>,
     req: Request,
 ) -> Result<Value> {
+    if let Request::Use {
+        project,
+        revision,
+        operation: Operation::Answer { request },
+    } = req
+    {
+        return answer::run(home, root, project, revision, request).await;
+    }
     if let Request::Use {
         project,
         revision,
