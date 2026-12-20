@@ -1076,3 +1076,34 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
 @media (prefers-reduced-motion: reduce) {
   *, *::after, *::before { animation: none !important; transition: none !important; }
 }
+
+#project-search, .results-heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+#project-search { padding: 0 12px; }
+#project-query { min-width: 0; flex: 1; }
+.results-heading { font-size: 12px; color: var(--text-secondary); }
+.search-result {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.search-result:hover { border-color: var(--accent); }
+.search-result strong { color: #bbb4ff; font-weight: 500; }
+.search-result code { display: block; margin-top: 8px; font-size: 11px; }
+.file-viewer { flex: none; }
+.file-viewer-head > span { overflow-wrap: anywhere; min-width: 0; }
+.file-viewer-head > div { flex-shrink: 0; }
+.source-line { display: grid; grid-template-columns: max-content 1fr; padding: 4px 0; gap: 10px; }
+.source-line b { color: var(--text-muted); font-weight: 400; min-width: 3ch; text-align: right; }
+.source-line.match { background: var(--accent-soft); color: #dad5ff; }
+.source-line code { white-space: pre-wrap; overflow-wrap: anywhere; }

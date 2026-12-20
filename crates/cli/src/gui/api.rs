@@ -83,6 +83,7 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("POST", "/api/undo/preview") => undo_preview(ctx, req).await,
         ("POST", "/api/undo/apply") => undo_apply(ctx, req).await,
         ("POST", "/api/workspace/select") => workspace_select(ctx, req).await,
+        ("POST", "/api/workspace/search") => workspace_search(ctx, req).await,
         ("GET", "/api/workspace/tree") => workspace_tree(ctx, req).await,
         ("GET", "/api/workspace/file") => workspace_file(ctx, req).await,
         ("GET", "/api/workspace/doctor") => workspace_doctor(ctx).await,
@@ -894,10 +895,18 @@ async fn chat_resume(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(c) => c,
         Err(e) => return Response::from_cli_error(e),
     };
-    if let Some(ws) = &loaded.workspace {
-        if ws.is_dir() {
-            guard.workspace = Some(ws.clone());
-        }
+    if let Some(ws) = &loaded.workspace
+        && (!ws.is_dir() || !console::suitable_project(&app, ws))
+    {
+        return Response::error(
+            409,
+            "conflict",
+            "Konuşmanın çalışma klasörü artık erişilebilir değil.",
+        );
+    }
+    if loaded.workspace != guard.workspace {
+        guard.search = Arc::default();
+        guard.workspace = loaded.workspace.clone();
     }
     guard.conversation = Some(loaded);
     guard.notices.clear();
@@ -1743,6 +1752,9 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
     prefs.last_project = Some(abs.clone());
     let _ = settings::write(&app, &prefs);
     let changed = guard.workspace.as_deref() != Some(abs.as_path());
+    if changed {
+        guard.search = Arc::default();
+    }
     guard.workspace = Some(abs.clone());
     if let Some(conv) = guard.conversation.as_mut() {
         if changed {
@@ -1757,6 +1769,40 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
     Response::ok(json!({ "workspace": abs }))
 }
 
+async fn workspace_search(ctx: Arc<SharedGui>, req: Request) -> Response {
+    let body = match req.json_body() {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(query) = body["query"].as_str().map(str::to_owned) else {
+        return Response::error(400, "usage", "Arama metni gerekli.");
+    };
+    let (workspace, search) = {
+        let guard = ctx.state.lock().await;
+        let Some(ws) = guard.workspace.clone() else {
+            return Response::error(400, "usage", "Önce çalışma klasörünü seç.");
+        };
+        (ws, guard.search.clone())
+    };
+    // Never hold the GUI state lock over a filesystem scan.
+    let worker = search.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        worker
+            .try_lock()
+            .map_err(|_| Error::Unavailable("Önceki arama henüz tamamlanmadı."))?
+            .search(&workspace, &query)
+    })
+    .await;
+    if !Arc::ptr_eq(&ctx.state.lock().await.search, &search) {
+        return Response::error(409, "conflict", "Proje değişti. Aramayı yenile.");
+    }
+    match result {
+        Ok(Ok(data)) => Response::ok(data),
+        Ok(Err(e)) => Response::from_cli_error(e),
+        Err(_) => Response::error(500, "error", "Dizin oluşturulamadı."),
+    }
+}
+
 async fn workspace_tree(ctx: Arc<SharedGui>, req: Request) -> Response {
     let guard = ctx.state.lock().await;
     let Some(ws) = guard.workspace.clone() else {
@@ -1765,6 +1811,13 @@ async fn workspace_tree(ctx: Arc<SharedGui>, req: Request) -> Response {
     let rel = req.query_param("path").unwrap_or("").trim_matches('/');
     if rel.contains("..") || rel.starts_with('/') || rel.contains('\\') {
         return Response::error(400, "usage", "Geçersiz göreli yol.");
+    }
+    let repo = match Repository::open(&ws, Default::default(), vec![]) {
+        Ok(r) => r,
+        Err(e) => return Response::from_cli_error(e.into()),
+    };
+    if !rel.is_empty() && !repo.source_visibility().allows(rel) {
+        return Response::error(403, "denied", "Klasör proje görünümünün dışında.");
     }
     let target = if rel.is_empty() {
         ws.clone()
@@ -1792,6 +1845,9 @@ async fn workspace_tree(ctx: Arc<SharedGui>, req: Request) -> Response {
         } else {
             format!("{rel}/{name}")
         };
+        if !repo.source_visibility().allows(&item_rel) {
+            continue;
+        }
         let size = item.metadata().ok().map(|m| m.len()).unwrap_or(0);
         entries.push(json!({
             "name": name,
@@ -1835,15 +1891,16 @@ async fn workspace_file(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(v) => v,
         Err(e) => return Response::from_cli_error(e.into()),
     };
+    if req
+        .query_param("digest")
+        .is_some_and(|d| d != version.digest)
+    {
+        return Response::error(409, "conflict", "Dosya değişti. Aramayı yenile.");
+    }
     let truncated = bytes.len() > 256 * 1024;
-    let slice = if truncated {
-        &bytes[..256 * 1024]
-    } else {
-        &bytes[..]
-    };
-    let text = match std::str::from_utf8(slice) {
-        Ok(s) => s.to_owned(),
-        Err(_) => {
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(s) if !bytes.contains(&0) => s,
+        _ => {
             return Response::ok(json!({
                 "path": rel,
                 "binary": true,
@@ -1853,6 +1910,21 @@ async fn workspace_file(ctx: Arc<SharedGui>, req: Request) -> Response {
             }));
         }
     };
+    if let Some(raw_line) = req.query_param("line") {
+        let Some(line) = raw_line
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n > 0 && *n <= text.len())
+        else {
+            return Response::error(400, "usage", "Geçerli satır numarası gerekli.");
+        };
+        let context = match super::search::context(text, line) {
+            Ok(value) => value,
+            Err(e) => return Response::from_cli_error(e),
+        };
+        return Response::ok(json!({"path":rel, "digest":version.digest, "context":context}));
+    }
+    let text = &text[..text.floor_char_boundary(text.len().min(256 * 1024))];
     Response::ok(json!({
         "path": rel,
         "binary": false,

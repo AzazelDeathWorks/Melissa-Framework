@@ -34,6 +34,8 @@
     searchIndex: -1,
     currentTreePath: "",
     currentFile: null,
+    fileRequest: 0,
+    searchResults: null,
     diffData: null,
     undoChanges: null,
     undoPreview: null,
@@ -221,6 +223,14 @@
       if (state.data?.workspace !== data.workspace) {
         state.selectedTaskDetail = null;
         state.taskRequest++;
+        state.fileRequest++;
+        state.searchResults = null;
+        state.currentFile = null;
+        state.currentTreePath = "";
+        $("files-content").replaceChildren();
+        $("project-query").value = "";
+        $("project-submit").disabled = false;
+        if (state.activeTab === "files") loadFilesTab("");
       }
       state.data = data;
       renderAll();
@@ -772,11 +782,68 @@
     el.innerHTML = html;
   }
 
+  async function searchProject() {
+    const query = $("project-query").value.trim();
+    if (!query) return loadFilesTab();
+    const request = ++state.fileRequest;
+    const el = $("files-content");
+    state.currentFile = null;
+    state.searchResults = null;
+    $("project-submit").disabled = true;
+    $("files-breadcrumb").textContent = "Yerel arama";
+    el.textContent = "Proje dosyaları kontrol ediliyor…";
+    try {
+      const results = await api("POST", "/api/workspace/search", { query });
+      if (request !== state.fileRequest) return;
+      state.searchResults = results;
+      renderSearchResults();
+    } catch (error) {
+      if (request === state.fileRequest) el.textContent = error.message;
+    } finally {
+      if (request === state.fileRequest) $("project-submit").disabled = false;
+    }
+  }
+
+  function renderSearchResults() {
+    const results = state.searchResults;
+    if (!results) return;
+    const el = $("files-content");
+    const matches = results.hits.map(hit => `
+      <button class="search-result" data-file="${escapeHtml(hit.path)}"
+          data-line="${hit.line}" data-digest="${escapeHtml(hit.digest)}">
+        <strong>${escapeHtml(hit.path)} · ${hit.path_only ? "Dosya adı" : "Satır " + hit.line}</strong>
+        <code>${escapeHtml(hit.excerpt)}</code>
+      </button>`).join("");
+    el.innerHTML = `<div class="results-heading">
+      <span>${results.indexed_files} dosyada ${results.hits.length}${results.truncated ? "+" : ""} sonuç</span>
+      <button id="tree-back" class="btn btn-secondary btn-xs">Klasöre dön</button></div>` +
+      (matches || '<div class="muted-sm">Eşleşen satır veya dosya adı yok.</div>');
+  }
+
+  function renderSource(f) {
+    const ctx = f.context;
+    const content = ctx ? ctx.lines.map((line, i) => {
+      const n = i + ctx.start;
+      return `<span class="source-line${n === ctx.line ? " match" : ""}"><b>${n}</b><code>${escapeHtml(line)}</code></span>`;
+    }).join("") : f.binary ? "[İkili dosya · " + formatBytes(f.size) + "]" : escapeHtml(f.content);
+    return `<div class="file-viewer mb-8">
+      <div class="file-viewer-head"><span>${escapeHtml(f.path)}</span><div>
+      <button class="btn btn-ghost btn-xs" id="btn-mention-file" data-path="${escapeHtml(f.path)}">@Ekle</button>
+      <button class="btn btn-ghost btn-xs" id="btn-close-file" aria-label="Dosyayı kapat">✕</button></div></div>
+      <pre class="file-viewer-body">${content}</pre>
+      ${f.truncated ? '<small class="muted-sm">İlk 256 KiB gösteriliyor.</small>' : ""}
+    </div>`;
+  }
+
   async function loadFilesTab(path = state.currentTreePath) {
+    const request = ++state.fileRequest;
+    state.searchResults = null;
+    $("project-submit").disabled = false;
     const el = $("files-content");
     el.innerHTML = '<div class="muted-xs">Yükleniyor...</div>';
     try {
       const data = await api("GET", "/api/workspace/tree?path=" + encodeURIComponent(path || ""));
+      if (request !== state.fileRequest) return;
       state.currentTreePath = data.path || "";
       $("files-breadcrumb").textContent = data.workspace
         ? (data.path ? "/" + data.path : "/")
@@ -786,15 +853,7 @@
         el.innerHTML = '<div class="muted-xs">Dosyaları görmek için üst çubuktan bir çalışma klasörü bağla.</div>';
         return;
       }
-      if (state.currentFile) {
-        const f = state.currentFile;
-        html +=
-          '<div class="file-viewer mb-8">' +
-          '<div class="file-viewer-head"><span>' + escapeHtml(f.path) + '</span><div><button class="btn btn-ghost btn-xs" id="btn-mention-file" data-path="' + escapeHtml(f.path) + '">@Ekle</button><button class="btn btn-ghost btn-xs" id="btn-close-file">✕</button></div></div>' +
-          '<pre class="file-viewer-body">' +
-          (f.binary ? "[İkili dosya — " + formatBytes(f.size) + "]" : escapeHtml(f.content || "")) +
-          "</pre></div>";
-      }
+      if (state.currentFile) html += renderSource(state.currentFile);
       if (state.currentTreePath) {
         const parent = state.currentTreePath.split("/").slice(0, -1).join("/");
         html += '<div class="file-row" data-dir="' + escapeHtml(parent) + '"><span class="file-name">.. (Üst klasör)</span></div>';
@@ -812,6 +871,7 @@
       }
       el.innerHTML = html || '<div class="muted-xs">Klasör boş.</div>';
     } catch (e) {
+      if (request !== state.fileRequest) return;
       el.innerHTML = '<div class="msg-notice error">' + escapeHtml(e.message) + "</div>";
     }
   }
@@ -1940,7 +2000,25 @@
       }
     };
 
+    $("project-search").onsubmit = e => {
+      e.preventDefault();
+      searchProject();
+    };
+    $("project-query").oninput = () => {
+      state.fileRequest++;
+      $("project-submit").disabled = false;
+      if (state.searchResults || $("files-breadcrumb").textContent === "Yerel arama") {
+        state.searchResults = null;
+        $("files-content").textContent = "Güncel sonuçlar için Ara düğmesine bas.";
+      }
+      if (!$("project-query").value) loadFilesTab();
+    };
     $("files-content").onclick = async (e) => {
+      if (e.target.id === "tree-back") {
+        $("project-query").value = "";
+        state.currentFile = null;
+        return loadFilesTab();
+      }
       const dir = e.target.closest("[data-dir]");
       if (dir) {
         state.currentFile = null;
@@ -1949,22 +2027,42 @@
       }
       const file = e.target.closest("[data-file]");
       if (file) {
+        const request = ++state.fileRequest;
         try {
-          state.currentFile = await api("GET", "/api/workspace/file?path=" + encodeURIComponent(file.dataset.file));
-          loadFilesTab(state.currentTreePath);
+          const query = new URLSearchParams({path: file.dataset.file});
+          if (file.dataset.digest) {
+            query.set("digest", file.dataset.digest);
+            query.set("line", file.dataset.line);
+          }
+          const source = await api("GET", "/api/workspace/file?" + query.toString());
+          if (request !== state.fileRequest) return;
+          if (source.context) {
+            $("files-content").innerHTML = renderSource(source);
+          } else {
+            state.currentFile = source;
+            loadFilesTab(state.currentTreePath);
+          }
         } catch (err) {
+          if (request !== state.fileRequest) return;
+          if (state.searchResults) {
+            state.searchResults = null;
+            $("files-content").textContent = "Kaynak güncel değil. Aramayı yenile.";
+          }
           toast(err.message, "error");
         }
         return;
       }
       if (e.target.id === "btn-close-file") {
+        if (state.searchResults) return renderSearchResults();
         state.currentFile = null;
         loadFilesTab(state.currentTreePath);
       } else if (e.target.id === "btn-mention-file") {
         const p = e.target.dataset.path;
         const inp = $("composer-input");
         inp.value = (inp.value ? inp.value + " " : "") + "@" + p + " ";
+        if (narrow.matches) showPanel("inspector", false);
         inp.focus();
+        saveDraft(inp.value);
         autoResizeComposer();
       }
     };

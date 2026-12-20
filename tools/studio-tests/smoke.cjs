@@ -19,6 +19,7 @@ const workspace = join(root, "Türkçe proje");
 mkdirSync(workspace);
 const source = join(workspace, "tarih.txt");
 writeFileSync(source, "Aralık\n");
+writeFileSync(join(workspace,"Sürüm notları.md"), "# Aralık\nTarih filtresi Türkçe ay adlarını destekler.\n");
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { encoding: "utf8", timeout: 15000 }));
 const host = spawn(binary, ["--home", home, "gui", "--no-open", "--workspace", workspace],
@@ -94,6 +95,16 @@ async function main() {
   assert.equal(await page.locator(".task-cancel-btn,.task-resume-btn").count(), 0);
   console.log("ok 2 - controlled reconnect refreshes actual cancelled task exactly once");
 
+  await page.click('[data-view="files"]');
+  await page.fill("#project-query", "TARİH filtresi");
+  await page.click("#project-submit");
+  await text(".search-result", "Sürüm notları.md · Satır 2");
+  await page.click(".search-result");
+  await text(".source-line.match code", "Türkçe ay adlarını destekler.");
+  await page.click("#btn-close-file");
+  await page.click("#tree-back");
+  await visible("[data-file='tarih.txt']");
+  console.log("ok - local search opens the numbered line in a Unicode path without a model");
   await page.click("#btn-settings");
   for (const name of ["worker", "planner"]) {
     await page.fill("#f-provider-id", name);

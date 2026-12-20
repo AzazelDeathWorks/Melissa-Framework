@@ -2,6 +2,7 @@
 //! Serves a self-contained workbench on 127.0.0.1 with per-session token auth and SSE streaming.
 pub(crate) mod api;
 pub(crate) mod http;
+mod search;
 
 use crate::{
     Error, Result,
@@ -51,6 +52,7 @@ pub(crate) struct ActiveJob {
 pub(crate) struct GuiState {
     pub home: PathBuf,
     pub workspace: Option<PathBuf>,
+    search: Arc<std::sync::Mutex<search::Index>>,
     pub conversation: Option<Conversation>,
     pub active_job: Option<ActiveJob>,
     pub active_job_handle: Option<tokio::task::JoinHandle<()>>,
@@ -176,6 +178,7 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
         state: Mutex::new(GuiState {
             home: home.clone(),
             workspace,
+            search: Arc::default(),
             conversation,
             active_job: None,
             active_job_handle: None,

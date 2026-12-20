@@ -563,3 +563,87 @@ async fn fusion_is_explicit_persistent_and_bound_to_the_reviewed_pair() {
     assert_eq!(boot["data"]["providers"].as_array().unwrap().len(), 1);
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn project_search_binds_lines_to_current_visible_source_and_evicts_old_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proje");
+    let other = dir.path().join("başka");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let docs = root.join("guide.md");
+    std::fs::write(&docs, "# README\nTARİH filtresi 2.1\n").unwrap();
+    std::fs::write(root.join("source.rs"), "fn load_date_filter() {}\n").unwrap();
+    std::fs::write(root.join(".env"), "SECRET=hidden-needle").unwrap();
+    std::fs::write(root.join("blob.bin"), b"hidden-needle\0").unwrap();
+    let server = gui::start_server(&dir.path().join("home"), Some(&root), 0)
+        .await
+        .unwrap();
+    let search = |q: &str| {
+        api_json(
+            &server,
+            "POST",
+            "/api/workspace/search",
+            Some(json!({"query":q})),
+        )
+    };
+    let (status, first) = search("tarih 2.1").await;
+    assert_eq!(status, 200, "{first}");
+    let data = &first["data"];
+    assert_eq!(data["indexed_files"], 2);
+    assert_eq!(data["hits"].as_array().unwrap().len(), 1);
+    let hit = &data["hits"][0];
+    assert_eq!(hit["path"], "guide.md");
+    assert_eq!(hit["line"], 2);
+    let link = format!(
+        "/api/workspace/file?path=guide.md&line=2&digest={}",
+        hit["digest"].as_str().unwrap()
+    );
+    let (status, page) = api_json(&server, "GET", &link, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(page["data"]["context"]["lines"][1], "TARİH filtresi 2.1");
+    let (_, symbol) = search("LOAD_DATE_FILTER").await;
+    assert_eq!(symbol["data"]["hits"][0]["path"], "source.rs");
+    assert_eq!(symbol["data"]["reindexed_files"], 0);
+    let (_, hidden) = search("hidden-needle").await;
+    assert_eq!(hidden["data"]["hits"], json!([]));
+    let (_, tree) = api_json(&server, "GET", "/api/workspace/tree", None).await;
+    assert!(!tree.to_string().contains(".env"));
+    assert_eq!(search("   ").await.0, 400);
+    assert_eq!(search(&"x".repeat(257)).await.0, 400);
+    std::fs::write(&docs, "Düzeltildi\n").unwrap();
+    assert_eq!(api_json(&server, "GET", &link, None).await.0, 409);
+    assert_eq!(search("TARİH").await.1["data"]["hits"], json!([]));
+    assert_eq!(search("düzeltildi").await.1["data"]["hits"][0]["line"], 1);
+    std::fs::remove_file(&docs).unwrap();
+    assert_eq!(search("düzeltildi").await.1["data"]["hits"], json!([]));
+    std::fs::write(
+        root.join("large.txt"),
+        format!("{}ş\nSon satır\n", "a".repeat(256 * 1024 - 1)),
+    )
+    .unwrap();
+    let (_, large) = api_json(&server, "GET", "/api/workspace/file?path=large.txt", None).await;
+    assert_eq!(large["data"]["binary"], false);
+    assert_eq!(large["data"]["truncated"], true);
+    let (_, late) = api_json(
+        &server,
+        "GET",
+        "/api/workspace/file?path=large.txt&line=2",
+        None,
+    )
+    .await;
+    assert_eq!(late["data"]["context"]["lines"][1], "Son satır");
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/workspace/select",
+        Some(json!({"path":other})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        search("load_date_filter").await.1["data"]["hits"],
+        json!([])
+    );
+    server.shutdown().await;
+}
