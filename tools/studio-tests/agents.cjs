@@ -95,7 +95,7 @@ async function main() {
   await page.reload({waitUntil:"domcontentloaded"});
   await page.waitForSelector("#sse-dot.connected");
   await page.click("#btn-agents");
-  await page.locator(".agent-choice").last().click();
+  await page.locator("#agent-list .agent-choice").last().click();
   await text(".agent-source","Aralık");
   await page.setViewportSize({width:390,height:810});
   await shot("agents-small");
@@ -105,7 +105,7 @@ async function main() {
   assert.equal(await page.locator(".agent-result").count(),0);
   await page.setViewportSize({width:390,height:810});
   await shot("agents-mobile");
-  for(const id of ["#agent-panel",".agent-main","#agent-content"]) {
+  for(const id of ["#agent-panel","#agent-panel .agent-main","#agent-content"]) {
     assert(await page.locator(id).evaluate(el=>el.scrollWidth<=el.clientWidth+1),id);
   }
   console.log("ok 4 - persisted history, stale source refused, 390px layout");
