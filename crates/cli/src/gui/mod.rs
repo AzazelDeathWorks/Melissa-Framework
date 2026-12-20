@@ -123,11 +123,9 @@ fn generate_token() -> Result<String> {
 
 fn initial_workspace(app: &App, requested: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = requested {
-        if let Ok(abs) = absolute(p) {
-            if abs.is_dir() && console::suitable_project(app, &abs) {
-                return Some(abs);
-            }
-        }
+        // A misspelled explicit path must never open the previous project.
+        let abs = absolute(p).ok()?;
+        return (abs.is_dir() && console::suitable_project(app, &abs)).then_some(abs);
     }
     if let Ok(prefs) = settings::read(app) {
         if let Some(last) = prefs.last_project {
@@ -146,7 +144,10 @@ fn initial_workspace(app: &App, requested: Option<&Path>) -> Option<PathBuf> {
 
 fn initial_conversation(app: &App, workspace: Option<&Path>) -> Option<Conversation> {
     if let Ok(list) = console::chat::list(app, workspace) {
-        if let Some(latest) = list.into_iter().next() {
+        if let Some(latest) = list
+            .into_iter()
+            .find(|c| c.workspace.as_deref() == workspace)
+        {
             return Some(latest);
         }
     }
@@ -162,7 +163,13 @@ fn initial_conversation(app: &App, workspace: Option<&Path>) -> Option<Conversat
 pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> Result<GuiServer> {
     let home = absolute(home)?;
     let app = console::open_app(&home)?;
-    let workspace = initial_workspace(&app, workspace);
+    let requested = workspace;
+    let workspace = initial_workspace(&app, requested);
+    if requested.is_some() && workspace.is_none() {
+        return Err(Error::Usage(
+            "Seçilen proje klasörü açılamadı. Klasör yolunu kontrol et.",
+        ));
+    }
     let conversation = initial_conversation(&app, workspace.as_deref());
     let token = generate_token()?;
 

@@ -647,3 +647,217 @@ async fn project_search_binds_lines_to_current_visible_source_and_evicts_old_con
     );
     server.shutdown().await;
 }
+
+/// Reconnect and delivery regressions on the real loopback host. This covers
+/// only the local control plane. It does not exercise phones or other devices.
+#[tokio::test]
+async fn local_recovery_replays_1000_events_across_twenty_host_restarts() {
+    use melissa_cli::app::App;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("state");
+    let workspace = dir.path().join("project");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source = workspace.join("notes.txt");
+    std::fs::write(&source, "kullanıcı değişikliği\n").unwrap();
+    let mut server = gui::start_server(&home, Some(&workspace), 0).await.unwrap();
+    let mut configs = vec![];
+    for name in ["first", "second"] {
+        let (status, result) = api_json(
+            &server,
+            "POST",
+            "/api/settings/provider/save",
+            Some(
+                json!({"provider_id":name, "model":name, "credential_mode":"none",
+                "protocol":"openai_chat_completions","base_url":"http://127.0.0.1:39901/v1",
+                "context_tokens":32000,"max_output_tokens":4096}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200);
+        configs.push(result["data"]["config_id"].clone());
+    }
+    let app = App::open(&home).unwrap();
+    let mut events = 0;
+    for cycle in 0..20 {
+        let task = app
+            .create(
+                &workspace,
+                &format!("İnceleme {cycle}"),
+                "melissa.code.implementer",
+                vec![],
+            )
+            .unwrap();
+        let id = task["task_id"].as_str().unwrap();
+        let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+        let old = boot["data"]["active_conversation"]["id"].as_str().unwrap();
+        assert_eq!(
+            api_json(&server, "POST", "/api/chat/new", Some(json!({})))
+                .await
+                .0,
+            200
+        );
+
+        // Send a full cancellation then deliberately discard the response.
+        // Wait for the committed state before restarting the server.
+        let payload = json!({"task_id":id}).to_string();
+        let request = format!(
+            "POST /api/execution/cancel HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-Melissa-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{payload}",
+            port = server.port,
+            token = server.token,
+            len = payload.len()
+        );
+        let mut link = TcpStream::connect(("127.0.0.1", server.port))
+            .await
+            .unwrap();
+        link.write_all(request.as_bytes()).await.unwrap();
+        link.shutdown().await.unwrap();
+        drop(link);
+        let canonical = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                if let Ok(record) = app.show(id)
+                    && record["state"] == "cancelled"
+                {
+                    break record;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let old_token = server.token.clone();
+        server.shutdown().await;
+        server = gui::start_server(&home, Some(&workspace), 0).await.unwrap();
+        assert!(
+            server.token != old_token,
+            "a restart must rotate the session"
+        );
+        for round in 0..10 {
+            let (status, result) = api_json(
+                &server,
+                "POST",
+                "/api/execution/cancel",
+                Some(json!({"task_id":id})),
+            )
+            .await;
+            assert_eq!(status, 200);
+            assert_eq!(result["data"]["already_cancelled"], true);
+            events += 1;
+            assert!(matches!(
+                app.approve(
+                    id,
+                    task["approval"]["request_id"].as_str().unwrap(),
+                    task["approval"]["digest"].as_str().unwrap()
+                ),
+                Err(melissa_cli::Error::Conflict(_))
+            ));
+            events += 1;
+            let path =
+                ["/api/chat/send", "/api/chat/draft", "/api/chat/queue/add"][(cycle + round) % 3];
+            let delayed = json!({"conversation_id":old,"draft":"eski","text":"geç"});
+            assert_eq!(api_json(&server, "POST", path, Some(delayed)).await.0, 409);
+            events += 1;
+            let action = if round % 2 == 0 { "select" } else { "remove" };
+            let stale = json!({"index":0,"config_id":configs[1]});
+            assert_eq!(
+                api_json(
+                    &server,
+                    "POST",
+                    &format!("/api/settings/provider/{action}"),
+                    Some(stale)
+                )
+                .await
+                .0,
+                409
+            );
+            events += 1;
+            let (status, result) =
+                api_json(&server, "GET", &format!("/api/tasks/detail?id={id}"), None).await;
+            assert_eq!(status, 200);
+            let actual = &result["data"]["task"];
+            for key in [
+                "state",
+                "task_id",
+                "version",
+                "model_budget",
+                "source_digest",
+            ] {
+                assert_eq!(actual[key], canonical[key], "cycle {cycle}, field {key}");
+            }
+            events += 1;
+        }
+        let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+        let data = &boot["data"];
+        assert_eq!(data["settings"]["config_id"], configs[1]);
+        assert_eq!(data["providers"].as_array().unwrap().len(), 2);
+        assert_eq!(data["active_conversation"]["draft"], "");
+        assert_eq!(data["queue"], json!([]));
+        assert_eq!(data["tasks"]["tasks"].as_array().unwrap().len(), cycle + 1);
+        assert_eq!(
+            std::fs::read_to_string(&source).unwrap(),
+            "kullanıcı değişikliği\n"
+        );
+    }
+    assert_eq!(events, 1000);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn selecting_projects_keeps_each_draft_local_and_rejects_invalid_explicit_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("state");
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    for root in [&first, &second] {
+        std::fs::create_dir_all(root).unwrap();
+    }
+    let server = gui::start_server(&home, Some(&first), 0).await.unwrap();
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/settings/provider/save",
+        Some(json!({
+            "provider_id":"local","model":"test","credential_mode":"none",
+            "protocol":"openai_chat_completions","base_url":"http://127.0.0.1:39901/v1",
+            "context_tokens":32000,"max_output_tokens":4096
+        })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    let first_id = &boot["data"]["active_conversation"]["id"];
+    let (status, _) = api_json(
+        &server,
+        "POST",
+        "/api/chat/draft",
+        Some(json!({"conversation_id":first_id,"draft":"ilk proje için"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    for root in [&second, &first] {
+        let (status, _) = api_json(
+            &server,
+            "POST",
+            "/api/workspace/select",
+            Some(json!({"path":root})),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (_, boot) = api_json(&server, "GET", "/api/bootstrap", None).await;
+        let conv = &boot["data"]["active_conversation"];
+        assert_eq!(conv["workspace"], json!(root));
+        if root == &second {
+            assert_ne!(&conv["id"], first_id);
+            assert_eq!(conv["draft"], "");
+        } else {
+            assert_eq!(&conv["id"], first_id);
+            assert_eq!(conv["draft"], "ilk proje için");
+        }
+    }
+    server.shutdown().await;
+    assert!(
+        gui::start_server(&home, Some(&dir.path().join("missing")), 0)
+            .await
+            .is_err()
+    );
+    assert!(gui::start_server(&home, Some(&home), 0).await.is_err());
+}

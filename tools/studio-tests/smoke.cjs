@@ -15,8 +15,8 @@ const binary = process.env.MELISSA_BIN || resolve(__dirname, "../../target/debug
   process.platform === "win32" ? "melissa.exe" : "melissa");
 const root = mkdtempSync(join(tmpdir(), "melissa-studio-"));
 const home = join(root, "state");
-const workspace = join(root, "Türkçe proje");
-mkdirSync(workspace);
+const workspace = join(root, "Takvim", "Türkçe proje");
+mkdirSync(workspace, {recursive: true});
 const source = join(workspace, "tarih.txt");
 writeFileSync(source, "Aralık\n");
 writeFileSync(join(workspace,"Sürüm notları.md"), "# Aralık\nTarih filtresi Türkçe ay adlarını destekler.\n");
@@ -41,7 +41,7 @@ async function main() {
   if (!match) throw Error("Expected a local session URL");
   session = new URL(match[0]);
   const task = cli("task", "new", "--workspace", workspace, "--goal",
-    "Tarih filtresini incele <b>deneme</b>", "--profile", "melissa.code.implementer");
+    "Tarih filtresinde <time> etiketini incele", "--profile", "melissa.code.implementer");
   const canonical = cli("task", "show", task.task_id);
   browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM || undefined});
   const ctx = await browser.newContext({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
@@ -74,13 +74,15 @@ async function main() {
   await page.click(".task-inspect-btn");
   await text(".task-summary", task.task_id);
   await text(".task-summary", canonical.workspace);
-  assert.equal(await page.locator(".task-summary h3 b").count(), 0);
+  assert.equal(await page.locator(".task-summary h3 time").count(), 0);
   assert.equal(await page.locator(".task-row").count(), 1);
   await page.fill("#task-filter", "eşleşmeyen");
   await hidden(".task-row");
   await page.fill("#task-filter", "TARİH");
   await visible(".task-row");
   await page.fill("#task-filter", "");
+  await page.click(".task-inspect-btn");
+  await text(".task-summary", task.task_id);
   await screenshot("studio");
   console.log("ok 1 - CLI task identity, workspace, Turkish filter, escaped goal");
   // No fetch stub. The ready event must reload the new CLI state from disk.
@@ -101,6 +103,7 @@ async function main() {
   await text(".search-result", "Sürüm notları.md · Satır 2");
   await page.click(".search-result");
   await text(".source-line.match code", "Türkçe ay adlarını destekler.");
+  await screenshot("studio-search");
   await page.click("#btn-close-file");
   await page.click("#tree-back");
   await visible("[data-file='tarih.txt']");
@@ -150,7 +153,7 @@ async function main() {
   await visible("#inspector");
   await page.keyboard.press("Escape");
   await hidden("#inspector");
-  await screenshot("studio-mobile");
+  assert.equal(await page.locator(".toast:visible").count() <= 1, true);
   const overflow = await page.evaluate(() => [".topbar", ".messages-scroll", ".composer-card"]
     .filter(s => document.querySelector(s).scrollWidth > document.querySelector(s).clientWidth + 1));
   assert.deepEqual(overflow, []);
@@ -158,6 +161,7 @@ async function main() {
   await text("#model-label", "Fusion");
   await hidden("#sidebar");
   await hidden("#inspector");
+  await screenshot("studio-mobile");
   assert.equal(readFileSync(source, "utf8"), "Aralık\n");
   assert.deepEqual(errors, []);
   console.log("ok 5 - mobile panels, layout, session reload, unchanged project, no external calls");

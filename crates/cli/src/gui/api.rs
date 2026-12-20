@@ -1816,21 +1816,20 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
             "Bu klasör çalışma alanı olarak seçilemez (Melissa ana dizini veya geçersiz konum).",
         );
     }
-    let mut prefs = settings::read(&app).unwrap_or_default();
+    let mut prefs = match settings::read(&app) {
+        Ok(prefs) => prefs,
+        Err(e) => return Response::from_cli_error(e),
+    };
     prefs.last_project = Some(abs.clone());
-    let _ = settings::write(&app, &prefs);
-    let changed = guard.workspace.as_deref() != Some(abs.as_path());
-    if changed {
-        guard.search = Arc::default();
+    if let Err(e) = settings::write(&app, &prefs) {
+        return Response::from_cli_error(e);
     }
-    guard.workspace = Some(abs.clone());
-    if let Some(conv) = guard.conversation.as_mut() {
-        if changed {
-            conv.last_task = None;
-            conv.proposal = None;
-        }
-        conv.workspace = Some(abs.clone());
-        let _ = conv.save(&app);
+    if guard.workspace.as_deref() != Some(abs.as_path()) {
+        // A conversation and its drafts belong to the original project.
+        guard.search = Arc::default();
+        guard.notices.clear();
+        guard.conversation = super::initial_conversation(&app, Some(&abs));
+        guard.workspace = Some(abs.clone());
     }
     drop(guard);
     ctx.emit("state_changed", json!({ "reason": "workspace_changed" }));
