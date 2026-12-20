@@ -30,7 +30,7 @@ fn fold(s: &str) -> String {
         .collect()
 }
 
-fn query_terms(text: &str) -> Result<Vec<String>> {
+pub(crate) fn query_terms(text: &str) -> Result<Vec<String>> {
     if text.len() > 256 || text.chars().any(char::is_control) {
         return Err(Error::Usage("Tek satırda en fazla 256 bayt ara."));
     }
@@ -77,57 +77,89 @@ impl Index {
         let changed = scan.changed_bytes.len();
         for (path, bytes) in scan.changed_bytes {
             self.docs.remove(&path);
-            if !bytes.contains(&0)
-                && let Ok(raw) = String::from_utf8(bytes)
-            {
-                let folded = if raw.is_ascii() {
-                    let mut text = raw;
-                    text.make_ascii_lowercase();
-                    text
-                } else {
-                    fold(&raw)
-                };
-                self.docs.insert(path, folded.into_boxed_str());
+            if let Some(text) = fold_document(bytes) {
+                self.docs.insert(path, text.into_boxed_str());
             }
         }
         self.files = scan.files;
-
-        let mut best = BTreeSet::new();
-        let mut truncated = false;
-        let mut add = |rank, path, line| {
-            best.insert((Reverse(rank), path, line));
-            if best.len() > MAX_RESULTS {
-                best.pop_last();
-                truncated = true;
-            }
-        };
+        let mut best = Matches::<MAX_RESULTS>::default();
         for (path, doc) in &self.docs {
-            let mut matched = false;
-            if doc.contains(&terms[0]) {
-                for (n, line) in doc.lines().enumerate() {
-                    if let Some(rank) = score(line, &phrase, &terms) {
-                        add(rank, path, n + 1);
-                        matched = true;
-                    }
+            best.visit(path, doc, &phrase, &terms);
+        }
+        let hits = best.excerpts(&repo, |file| file == &self.files[&file.path].version)?;
+        let truncated = best.truncated;
+        let retained: usize = self.docs.values().map(|text| text.len()).sum();
+        Ok(json!({
+            "hits":hits, "truncated":truncated,
+            "indexed_files":self.docs.len(), "reindexed_files":changed,
+            "retained_text_bytes":retained,"snapshot_digest":scan.snapshot.digest
+        }))
+    }
+}
+
+fn fold_document(bytes: Vec<u8>) -> Option<String> {
+    if bytes.contains(&0) {
+        return None;
+    }
+    let mut raw = String::from_utf8(bytes).ok()?;
+    if raw.is_ascii() {
+        raw.make_ascii_lowercase();
+        Some(raw)
+    } else {
+        Some(fold(&raw))
+    }
+}
+
+#[derive(Default)]
+struct Matches<const LIMIT: usize> {
+    rows: BTreeSet<(Reverse<u8>, String, usize)>,
+    truncated: bool,
+}
+impl<const LIMIT: usize> Matches<LIMIT> {
+    fn add(&mut self, rank: u8, path: &str, line: usize) {
+        if self.rows.len() == LIMIT {
+            self.truncated = true;
+            if let Some((worst, name, n)) = self.rows.last()
+                && (Reverse(rank), path, line) >= (*worst, name.as_str(), *n)
+            {
+                return;
+            }
+            self.rows.pop_last();
+        }
+        self.rows.insert((Reverse(rank), path.to_owned(), line));
+    }
+    fn visit(&mut self, path: &str, doc: &str, phrase: &str, terms: &[String]) {
+        let mut matched = false;
+        if doc.contains(&terms[0]) {
+            for (n, line) in doc.lines().enumerate() {
+                if let Some(rank) = score(line, phrase, terms) {
+                    self.add(rank, path, n + 1);
+                    matched = true;
                 }
             }
-            if !matched && !doc.is_empty() && score(&fold(path), &phrase, &terms).is_some() {
-                add(1, path, 1);
-            }
         }
+        if !matched && !doc.is_empty() && score(&fold(path), phrase, terms).is_some() {
+            self.add(1, path, 1);
+        }
+    }
+    fn excerpts(
+        &self,
+        repo: &Repository,
+        valid: impl Fn(&melissa_repository::snapshot::FileVersion) -> bool,
+    ) -> Result<Vec<Value>> {
         // Keep only hits. Reopen each matching file once and check its
         // identity and content before returning any original text.
-        let mut hits = vec![Value::Null; best.len()];
-        let mut wanted: BTreeMap<&str, BTreeMap<usize, (usize, u8)>> = BTreeMap::new();
-        for (position, (Reverse(rank), path, line)) in best.into_iter().enumerate() {
+        let mut hits = vec![Value::Null; self.rows.len()];
+        let mut wanted: BTreeMap<String, BTreeMap<usize, (usize, u8)>> = BTreeMap::new();
+        for (position, (Reverse(rank), path, line)) in self.rows.iter().cloned().enumerate() {
             wanted
-                .entry(path.as_str())
+                .entry(path)
                 .or_default()
                 .insert(line, (position, rank));
         }
         for (path, mut lines) in wanted {
-            let (version, raw) = repo.read(path)?;
-            if version != self.files[path].version {
+            let (version, raw) = repo.read(&path)?;
+            if !valid(&version) {
                 return Err(Error::Conflict(
                     "Arama sırasında dosya değişti. Yeniden ara.",
                 ));
@@ -150,13 +182,26 @@ impl Index {
                 return Err(Error::Conflict("Arama sonucu güncel değil. Yeniden ara."));
             }
         }
-        let retained: usize = self.docs.values().map(|text| text.len()).sum();
-        Ok(json!({
-            "hits":hits, "truncated":truncated,
-            "indexed_files":self.docs.len(), "reindexed_files":changed,
-            "retained_text_bytes":retained,"snapshot_digest":scan.snapshot.digest
-        }))
+        Ok(hits)
     }
+}
+
+/// One-shot agents do not need a persistent copy of every file. Ranking
+/// and verified original excerpts are identical to the interactive index.
+pub(crate) fn search_once(repo: &Repository, query: &str) -> Result<Value> {
+    let terms = query_terms(query)?;
+    let phrase = terms.join(" ");
+    let (snapshot, best) = repo.fold_snapshot(
+        &AtomicBool::new(false),
+        Matches::<5>::default(),
+        |best, path, bytes| {
+            if let Some(doc) = fold_document(bytes) {
+                best.visit(path, &doc, &phrase, &terms);
+            }
+        },
+    )?;
+    let hits = best.excerpts(repo, |file| snapshot.files.contains(file))?;
+    Ok(json!({"snapshot_digest":snapshot.digest,"hits":hits,"more":best.truncated,"model_calls":0}))
 }
 
 /// The numbered viewer is also useful for matches beyond the normal file preview.
@@ -192,6 +237,8 @@ mod tests {
         assert_eq!(view["hits"][0]["line"], 2);
         assert_eq!(view["hits"][0]["excerpt"], "İŞLEM");
         assert_eq!(view["hits"][1]["excerpt"], "NOT: İŞLEM");
+        let repo = Repository::open(&root, Limits::default(), vec![]).unwrap();
+        assert_eq!(search_once(&repo, "işlem").unwrap()["hits"], view["hits"]);
         let second = index.search(&root, "test").unwrap();
         assert_eq!(second["reindexed_files"], 0);
         assert_eq!(second["hits"][1]["excerpt"], "TEST B");

@@ -62,6 +62,7 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/bootstrap") => bootstrap(ctx).await,
         ("GET", "/api/status") => get_status(ctx).await,
+        ("POST", "/api/agents") => agents(ctx, req).await,
         ("POST", "/api/chat/send") => chat_send(ctx, req).await,
         ("POST", "/api/chat/stop") => chat_stop(ctx).await,
         ("POST", "/api/chat/mode") => chat_mode(ctx, req).await,
@@ -1900,6 +1901,7 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
         guard.workspace = Some(abs.clone());
     }
     drop(guard);
+    ctx.agent_wake.notify_one();
     ctx.emit("state_changed", json!({ "reason": "workspace_changed" }));
     Response::ok(json!({ "workspace": abs }))
 }
@@ -2702,5 +2704,38 @@ mod tests {
         assert!(prepare_once(&app, &mut restored, never).is_err());
         assert_eq!(app.show(id).unwrap()["approval"]["pending"], true);
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "ilk sürüm");
+    }
+}
+
+async fn agents(ctx: Arc<SharedGui>, req: Request) -> Response {
+    let request = match crate::agents::parse(&req.body) {
+        Ok(r) => r,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let changed = matches!(request, crate::agents::Request::Change { .. });
+    let (home, root, identity) = {
+        let state = ctx.state.lock().await;
+        let Some(root) = state.workspace.clone() else {
+            return Response::error(400, "usage", "Önce bir proje aç.");
+        };
+        (state.home.clone(), root, state.search.clone())
+    };
+    let app = match App::open(&home) {
+        Ok(a) => a,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let result = crate::agents::handle(&app, &root, request).await;
+    if !Arc::ptr_eq(&ctx.state.lock().await.search, &identity) {
+        return Response::error(409, "conflict", "Proje değişti. Ajanları yeniden aç.");
+    }
+    match result {
+        Ok(view) => {
+            if changed {
+                ctx.agent_wake.notify_one();
+                ctx.emit("agents_changed", json!({}));
+            }
+            Response::ok(view)
+        }
+        Err(e) => Response::from_cli_error(e),
     }
 }

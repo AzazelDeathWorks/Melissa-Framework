@@ -9,7 +9,7 @@ use std::{
     ffi::OsString,
     path::PathBuf,
 };
-pub const HELP: &str = "Melissa CLI\n\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
+pub const HELP: &str = "Melissa CLI\n\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] --json agents [--stdin] --workspace PATH\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
 pub const EXECUTION_HELP: &str = "\nYürütme ve kontrol:\n  melissa doctor\n  melissa config import PATH | config show\n  melissa task new --workspace PATH --goal TEXT --recipe PRIVATE_RECIPE.json\n  melissa task plan|progress|logs|history ID\n  melissa task run ID | task resume ID\n  melissa task pause ID | task cancel ID\n  melissa task wait ID --timeout-ms 30000\n  melissa task diff ID --content\n  melissa task delivery ID [--out NEW_DIRECTORY]\n\nTarifsiz görev yalnız incelemedir. Tarifli görevde tam kaynak/ayar/kapsam onayı sonrası run ücretli model ve izole worker başlatabilir. Pause güvenli checkpoint bekler; iptal isteği durmuş süreç kanıtı değildir. Oturum ve otomasyon aynı kaynak/onay kurallarını kullanır.\n";
 #[derive(Debug)]
 pub struct Options {
@@ -20,6 +20,10 @@ pub struct Options {
 pub const DOMAIN_HELP: &str = "\nWeb/API/veritabanı (v2 özel tarif):\n  melissa task preview ID [--out NEW_DIRECTORY]\n  melissa task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nYerel tarayıcı/API/SQLite/PostgreSQL akışları sabit image üzerinde çalışır. Public development ve private final testleri ayrıdır. Preview kaynağa bağlı PNG ihracıdır; kalıcı web sunucusu açmaz.\n";
 #[derive(Debug)]
 pub enum Command {
+    Agents {
+        workspace: PathBuf,
+        stdin: bool,
+    },
     UiRequest {
         workspace: PathBuf,
         request: String,
@@ -224,6 +228,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
         "--help" | "-h" | "help" => Command::Help,
         "--help-all" => Command::HelpAll,
         "--version" => Command::Version,
+        "agents" => {
+            if !json {
+                return Err(Error::Usage("Ajan komutunda --json gerekli."));
+            }
+            let stdin = a.peek().is_some_and(|v| v == "--stdin");
+            if stdin {
+                a.next();
+            }
+            let mut f = flags(&mut a, &["--workspace"])?;
+            Command::Agents {
+                workspace: required(&mut f, "--workspace")?.into(),
+                stdin,
+            }
+        }
         "ui" => {
             let mut f = flags(&mut a, &["--workspace", "--request-json"])?;
             Command::UiRequest {

@@ -86,6 +86,17 @@ pub async fn run(options: &args::Options) -> Result<Value> {
     }
     let app = App::open(&home)?;
     match &options.command {
+        Command::Agents { workspace, stdin } => {
+            use std::io::Read;
+            let request = if *stdin {
+                let mut input = Vec::new();
+                io::stdin().lock().take(16385).read_to_end(&mut input)?;
+                crate::agents::parse(&input)?
+            } else {
+                crate::agents::Request::List {}
+            };
+            crate::agents::handle(&app, workspace, request).await
+        }
         Command::Observe {
             action,
             id,

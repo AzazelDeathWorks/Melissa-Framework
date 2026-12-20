@@ -155,6 +155,12 @@ jobs:
           cargo +1.98.0 build --locked -p melissa-cli --bin melissa
           rustc +1.98.0 --edition=2024 -O tools/studio-tests/resources.rs -o "$RUNNER_TEMP/studio-resources"
           "$RUNNER_TEMP/studio-resources" target/debug/melissa
+      - name: Local agent process and memory limits
+        if: runner.os == 'Linux'
+        env:
+          MELISSA_BIN: target/debug/melissa
+          STUDIO_AGENT_PEAK_KIB: "53248"
+        run: python3 -B tools/studio-tests/agent_resources.py
       - name: Offline CLI profiler contracts
         run: python3 -B -m unittest discover -s tools/tests -p test_profile_cli.py
       - name: Repository filesystem contracts

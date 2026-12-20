@@ -379,17 +379,30 @@ impl Repository {
         &self,
         cancel: &AtomicBool,
     ) -> Result<(RepositorySnapshot, BTreeMap<String, Vec<u8>>)> {
-        let mut files = BTreeMap::new();
-        let first = self.capture(cancel, |path, pin| {
-            let (version, mut body) = self.read_locked_with_cancel(pin, path, Some(cancel))?;
+        self.fold_snapshot(cancel, BTreeMap::new(), |files, path, mut body| {
             body.shrink_to_fit();
             files.insert(path.to_owned(), body);
+        })
+    }
+
+    /// Process one visible file at a time. The accumulator is released only
+    /// after a second pass verifies the complete snapshot. Callers must keep
+    /// intermediate observations private and free of external effects.
+    pub fn fold_snapshot<T>(
+        &self,
+        cancel: &AtomicBool,
+        mut accumulator: T,
+        mut visit: impl FnMut(&mut T, &str, Vec<u8>),
+    ) -> Result<(RepositorySnapshot, T)> {
+        let first = self.capture(cancel, |path, pin| {
+            let (version, body) = self.read_locked_with_cancel(pin, path, Some(cancel))?;
+            visit(&mut accumulator, path, body);
             Ok(version)
         })?;
         if self.metadata_pass(cancel)? != first {
             return Err(Error::Stale("source changed during capture"));
         }
-        Ok((first, files))
+        Ok((first, accumulator))
     }
 
     pub fn validate_metadata(&self, snapshot: &RepositorySnapshot, cancel: &AtomicBool) -> Result {

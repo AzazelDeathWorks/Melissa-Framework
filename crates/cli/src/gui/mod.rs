@@ -2,7 +2,7 @@
 //! Serves a self-contained workbench on 127.0.0.1 with per-session token auth and SSE streaming.
 pub(crate) mod api;
 pub(crate) mod http;
-mod search;
+pub(crate) mod search;
 
 use crate::{
     Error, Result,
@@ -79,6 +79,7 @@ impl GuiState {
 
 pub(crate) struct SharedGui {
     pub state: Mutex<GuiState>,
+    pub agent_wake: tokio::sync::Notify,
     pub baseline: crate::process_measurement::Sample,
     pub token: String,
     pub port: u16,
@@ -181,6 +182,7 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
     let (shutdown, mut shutdown_rx) = watch::channel(false);
 
     let shared = Arc::new(SharedGui {
+        agent_wake: tokio::sync::Notify::new(),
         baseline: crate::process_measurement::sample(),
         state: Mutex::new(GuiState {
             home: home.clone(),
@@ -198,6 +200,7 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
         shutdown: shutdown.clone(),
     });
 
+    let clock = tokio::spawn(agent_clock(shared.clone(), shutdown.subscribe()));
     let shared_loop = shared.clone();
     let handle = tokio::spawn(async move {
         loop {
@@ -241,6 +244,7 @@ pub async fn start_server(home: &Path, workspace: Option<&Path>, port: u16) -> R
                 }
             }
         }
+        let _ = clock.await;
         let job_handle = {
             let mut guard = shared_loop.state.lock().await;
             if let Some(job) = &guard.active_job {
@@ -531,4 +535,33 @@ pub(crate) fn sanitize_settings(s: &crate::settings::Settings) -> serde_json::Va
             "source": format!("{:?}", s.rate_card.source),
         }
     })
+}
+
+async fn agent_clock(ctx: Arc<SharedGui>, mut shutdown: watch::Receiver<bool>) {
+    use std::time::Duration;
+    while !*shutdown.borrow() {
+        let (home, root) = {
+            let state = ctx.state.lock().await;
+            (state.home.clone(), state.workspace.clone())
+        };
+        let delay = if let Some(root) = root {
+            match crate::agents::tick(&home, &root).await {
+                Ok((delay, changed)) => {
+                    if changed {
+                        ctx.emit("agents_changed", json!({}));
+                    }
+                    delay
+                }
+                Err(Error::Conflict(_)) => 1000,
+                Err(_) => 60000,
+            }
+        } else {
+            60000
+        };
+        tokio::select! {
+            _=shutdown.changed()=>break,
+            _=ctx.agent_wake.notified()=>(),
+            _=tokio::time::sleep(Duration::from_millis(delay))=>(),
+        }
+    }
 }

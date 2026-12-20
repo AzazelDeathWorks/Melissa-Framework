@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 1. Ortak çekirdek | Ayrı derlemeler, iki PR'ın birleşimi, aynı depodaki CLI ve GUI görevi, kapsam ve tekrar onay kontrolleri | Üç işletim sisteminde onay, iptal, uygulama ve geri alma eşdeğerliği |
 | 2. Yerel Studio | Koyu arayüz, proje, sohbet, ayarlar, model çifti, kaynak satırları, görev paneli, uygulama ve geri alma incelemesi. Tarayıcı ve terminal aynı Rust servisini kullanıyor | Çevrimdışı gerçek modelle düzeltme, yalıtılmış test, ikinci uygulama onayı, terminal ve geri alma yolculuğu. macOS ve Windows kurulumu |
-| 3. Kişisel ajanlar | Depoda ajan profilleri, görev bütçesi, proje belleği ve devir mekanizmaları var | Ajan oluşturma ve kaldırma, yaşam süresi, cihazda zamanlama, proje ve ekip hafızasının ayrılması |
-| 4. Model ve Fusion | Normal kullanım seçilen modele bağlı. Farklı uygulayıcı açık onay gerektiriyor. Kaydedilen çift yeniden açılabiliyor | Yerel model ve gerçek sağlayıcılarla görev ölçümü, onaylı iki rolü birlikte önerme, Unix sistem anahtar kasaları |
+| 3. Kişisel ajanlar | [Kişisel ajanlar](STUDIO_AGENTS_TR.md), süreli ve kalıcı kayıtlar, izin ve hak denetimi, özel not, gecikmeli arama ve tek devir, proje değişikliği ve tekrar koruması | Çalışan işe durdurma sinyali, paylaşımlı hafıza, cihaz servisi, yazma yetkili geliştirme ajanlarıyla birleştirme |
+| 4. Model ve Fusion | Normal kullanım seçilen modele bağlı. Farklı uygulayıcı açık onay gerektiriyor. Kaydedilen çift yeniden açılabiliyor. Yerel soru ve kaynak bulma sınandı | Gerçek sağlayıcılarla karşılaştırmalı görev ölçümü, onaylı iki rolü birlikte önerme, Unix sistem anahtar kasaları |
 | 5. Arama | Çevrimdışı kod ve metin araması, Türkçe harfler, dosya adı, sembol ve sürüm araması, kaynağa bağlı satır ve eski kayıt denetimi | İzinli web arşivi, ayrı ağ izniyle yenileme, anlamsal arama, 240 soru ve 100.000 parça üzerinde ölçüm |
 | 6. Performans | Beş türde 12 sabit görev ve bağımsız kontroller hazır. Dosya tarama, şifreli toplu kayıt ve süreç tüketimi için Rust ölçümleri eklendi | Aynı koşullarda model çalıştırmaları ve kabul başına hız, kalite, token ve maliyet raporu |
 | 7. Yalıtım | Sohbet görevleri için ayrı kopya, ikinci onay, kullanıcı değişikliği koruması, tekrar istekleri, temizleme ve geri alma sınandı | Tüm teknik giriş noktalarında eşdeğer koruma, süreç kaynak sınırları, kesintilerde ayrıntılı uzlaştırma. Linux KVM ve Firecracker, Apple Virtualization ve Windows sanallaştırma testleri |
@@ -22,7 +22,7 @@
 
 Tüm aşamalarda düşük RAM, işlemci, disk ve ağ kullanımı kabul ölçütüdür. Çekirdek, servisler, indeksleme, ajanlar ve ölçümler için Rust tercih edilir. Aynı veri ve iş yükünü tekrarlayarak boşta ve yük altında bellek, başlangıç süresi, CPU zamanı, süreç ve iş parçacığı sayısı, G/Ç ve ağ ayrı izlenir. Tarayıcı, model ve sanal makine giderleri ayrıca raporlanır. Doğrulama, veri koruması veya izin denetiminden ödün vererek ölçüm hedefi tutturulmaz. [İlk Linux ölçümü](STUDIO_RESOURCES_TR.md) kapsamı ve tekrar komutlarını içerir.
 
-**Bir sonraki doğrulama** · Temiz kurulumda cihaz içi model ve yalıtılmış yürütücüyle gerçek kod düzeltme. Ardından ajanın yaşam süresi, bütçe, kaynak sınırı, güvenli kapatma ve kişisel hafıza akışları. Hesap, donanım veya ücretli erişim gerektiren testler kendi kanıtı gelene kadar açık kalır.
+**Bir sonraki doğrulama** · Temiz kurulumda cihaz içi model ve yalıtılmış yürütücüyle gerçek kod düzeltme. Ardından çalışan ajan işlerini durdurma ve paylaşımlı hafıza sınırları. Hesap, donanım veya ücretli erişim gerektiren testler kendi kanıtı gelene kadar açık kalır.
 
 ## Başlangıç sürümleri
 
@@ -82,7 +82,7 @@ Komut yalnızca yeni bir dizinde test projeleri ve özel tarifler oluşturur. Ü
 - Mac, Mac mini, Windows ve telefon üzerinde kurulum yapılmadı. Tarayıcıda 390 ve 1440 piksel genişlikte çalıştırılan testler cihaz uyumluluğunu tek başına doğrulamaz.
 - Birleşim dalı yereldir. İmzalı kurucu veya çevrimiçi yayın oluşturulmadı. Eski tarayıcı demosu yerel makineye erişmez.
 
-## Ayrı çalışma kopyası ve düşük kaynak tüketimi
+## Ayrı çalışma kopyası ve düşük kaynak tüketimi · 08867a9
 
 Sohbetten başlatılan geliştirme görevlerinde ilk yazma yalnız çalışma kopyasında gerçekleşir. Proje yolu, başlangıç dosyalarının kimlikleri ve içerik özetleri ilk onaya bağlanır. Teslim edilen sürüm, ana projeye aktarılmadan önce yeniden kontrol edilir. Terminal ve tarayıcı aynı dosya, iş türü ve içerik için aynı inceleme özetini üretir. Dosya değişirse eski onay geçersizdir. İşlem niyeti dosya yazımından önce kaydedilir. Sonucu kesinleşmeyen bir işlem otomatik tekrarlanmaz. Çok dosyalı aktarımın kısmen uygulanabilme riski sürüyor.
 
@@ -102,3 +102,13 @@ cargo +1.98.0 test --locked --no-fail-fast -p melissa-local-store -p melissa-cod
 ```
 
 İmzalı dağıtım, gerçek yerel modelle uçtan uca proje kabulü ve üç platformda sistem kaynaklarının doğrulanması açık. Bu paket Linux geliştirme denemesidir.
+
+
+## Kişisel ajanların Linux doğrulaması
+
+- Güncel CLI ve GUI testlerinde 184 başarı ve 42 varsayılan atlama var. Yeni 11 test şifreli durum, yaşam süresi, proje kimliği, işlem çakışması, yanlış model, yetkisiz istek, çıktı sınırı, devir ve kesintiyi kapsıyor.
+- İki ayrı Studio süreciyle aynı zamanlanmış iş tek kez tamamlandı. Terminalin oluşturduğu işin kimliği ve kalan hakları arayüzden okunan değerlerle uyuştu. Tarayıcıya 390 ve 1360 piksel genişlikte bakıldı.
+- Yalnız deneme için kurulan yerel Qwen2.5-Coder-0.5B-Instruct Q4_K_M modeli gerçek dosya içeriğinden bir proje kodu buldu. Dosya adı ve satır numarası Rust aramasından alındı. İzin iptali, yeniden teslim ve özel not ayrımı sınandı. Program kullanıcının ayarlarına kendiliğinden bir model eklemez.
+- Sonuçlar tek bir kaynak sorusuna aittir. Kapsamlı kod değişikliği, yalıtılmış test, otomatik hata düzeltme ve karşılaştırmalı başarı ayrı doğrulama gerektirir. Önceki beş yalıtım testinin bağımlılıkları hâlâ eksik.
+
+- Depo ve dosya sistemi için seçilmiş 59 test geçti. Ayrı kopya grubundaki 11 kontrol, normalde atlanan Chromium kontrolü dahil, tekrar geçti. On tanesi 184 sayısına dahildir. Ajanlı sürümün [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) ayrı tabloda yer alır.

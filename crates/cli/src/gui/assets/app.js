@@ -222,6 +222,7 @@
       const data = await api("GET", "/api/bootstrap");
       if (request !== state.bootRequest) return;
       if (state.data?.workspace !== data.workspace) {
+        agents.close();
         state.selectedTaskDetail = null;
         state.taskRequest++;
         state.fileRequest++;
@@ -1271,6 +1272,267 @@
     el.style.height = Math.min(200, Math.max(36, el.scrollHeight)) + "px";
   }
 
+  // One actor at a time. A revision belongs to one host project, including
+  // when the same directory name is reused for a different checkout.
+  const agents = (() => {
+    const panel = $("agent-panel");
+    const content = $("agent-content");
+    const history = $("agent-history");
+    const esc = escapeHtml;
+    const date = ms => new Date(ms).toLocaleString("tr-TR", {dateStyle:"short",timeStyle:"medium"});
+    const statuses = {waiting:"Planlandı", running:"Çalışıyor", completed:"Tamamlandı", failed:"Başarısız",
+      expired:"Süresi doldu", cancelled:"İptal edildi", interrupted:"Kesildi · tekrarlanmadı"};
+    let book, current, busy = false, generation = 0, pending = false;
+
+    function notice(text = "", problem = false) {
+      $("agent-alert").textContent = text;
+      $("agent-alert").classList.toggle("problem", problem);
+    }
+
+    function reset() {
+      generation++;
+      busy = pending = false;
+      current = book = null;
+      $("agent-list").replaceChildren();
+      content.replaceChildren();
+      history.replaceChildren();
+      notice();
+    }
+
+    function showCreate() {
+      const model = book.local_model;
+      content.innerHTML = `
+        <h3>Yeni kişisel ajan</h3>
+        <p>Bu projede çalışır. Beklerken model veya sanal makine açmaz.</p>
+        <form id="agent-create">
+          <label>Ad<input id="agent-name" class="input" maxlength="64" required placeholder="Örn. Sürüm takipçisi" autocomplete="off"></label>
+          <div class="agent-pair">
+            <label>Ömür<select id="agent-life" class="input">
+              <option value="0">Kalıcı</option><option value="15">15 dakika</option>
+              <option value="60">1 saat</option><option value="480">8 saat</option><option value="1440">24 saat</option>
+            </select></label>
+            <label>Toplam iş hakkı<input id="agent-runs" class="input" type="number" min="1" max="1000" value="10" required></label>
+          </div>
+          <fieldset>
+            <legend>İzinler</legend>
+            <label class="agent-check"><input id="agent-search" type="checkbox" checked> Projede salt okunur arama</label>
+            <label class="agent-check"><input id="agent-model" type="checkbox" ${model?"":"disabled"}>
+              ${model ? "Yerel model · " + esc(model.model) : "Yerel model bağlı değil"}</label>
+            <p>${model ? esc(model.endpoint) + " · Soru, özel not ve seçtiğin aramadan en fazla beş satır paylaşılır."
+              : "Model için ayarlarda anahtarsız yerel Chat Completions bağlantısı seç. Giriş ve çıkış fiyatını 0 olarak belirt, API iznini aç ve Fusion’ı kapat."}</p>
+            <label id="agent-token-label" hidden>Yanıt başına token sınırı
+              <input id="agent-tokens" class="input" type="number" min="1" max="${model?.max_tokens || 1}" value="${Math.min(256,model?.max_tokens || 1)}" disabled required>
+            </label>
+          </fieldset>
+          <p id="agent-limit-note"></p>
+          <div><button class="btn btn-primary" id="agent-save">Ajan oluştur</button></div>
+        </form>`;
+      const toggle = () => {
+        const enabled = $("agent-model").checked;
+        $("agent-token-label").hidden = !enabled;
+        $("agent-tokens").disabled = !enabled;
+        $("agent-save").disabled = !enabled && !$("agent-search").checked;
+        $("agent-limit-note").textContent = "Başlatılan her iş bir hak kullanır. " +
+          ($("agent-life").value === "0" ? "Kayıtlar sen silene kadar şifreli saklanır." : "Süre dolduğunda not, sorgu ve yanıt temizlenir.");
+      };
+      $("agent-create").onchange = toggle;
+      toggle();
+      $("agent-create").onsubmit = e => {
+        e.preventDefault();
+        const enabled = $("agent-model").checked;
+        change({kind:"create",name:$("agent-name").value.trim(), lifetime_minutes:Number($("agent-life").value)||null,
+          search:$("agent-search").checked,runs:Number($("agent-runs").value),
+          model_id:enabled?model.id:null,output_tokens:enabled?Number($("agent-tokens").value):0});
+      };
+    }
+
+    function showAgent(a) {
+      const bound = a.model && book.local_model?.id === a.model.id;
+      const reserved = book.jobs.filter(j => j.owner===a.id && j.status==="waiting").length;
+      const free = a.remaining - reserved;
+      content.innerHTML = `
+        <div class="agent-between"><h3>${esc(a.name)}</h3><button class="btn btn-ghost btn-xs" id="agent-remove">Ajanı sil</button></div>
+        <p>${a.expires_ms ? date(a.expires_ms)+" tarihine kadar" : "Kalıcı"} · ${free} kullanılabilir iş${reserved ? " · "+reserved+" ayrıldı" : ""}</p>
+        <div class="agent-actions mt-10">
+          ${a.search ? '<span class="pill pill-emerald">Yerel arama</span>' : ""}
+          ${a.model ? '<span class="pill pill-muted">'+esc(a.model.model)+' · '+a.output_tokens+' token</span>' : ""}
+        </div>
+        ${a.model && !bound ? '<p class="agent-problem">Model veya izin değişti. Önceki ayarları geri yükleyene kadar model çağrısı kapalı.</p>' : ""}
+        ${a.model ? `<details><summary>Özel not</summary>
+          <form id="agent-note-form"><label>Bu ajanın her sorusunda yerel modele eklenir. Gizli bilgi yazma.
+            <textarea class="input" id="agent-note" maxlength="1024">${esc(a.note)}</textarea></label>
+            <div><button class="btn btn-secondary btn-sm">Notu kaydet</button></div></form></details>` : ""}
+        ${free>0 && (a.search||bound) ? `<form id="agent-run">
+          ${bound && a.search ? '<label>İşlem<select id="agent-mode" class="input"><option value="search">Projede ara</option><option value="ask">Yerel modele sor</option></select></label>' : ""}
+          ${a.search ? '<label><span id="agent-query-label">Arama terimleri</span><input class="input" id="agent-query" placeholder="Örn. tarih filtresi" maxlength="256"></label>' : ""}
+          ${bound ? '<label id="agent-question-label">Soru<textarea class="input" id="agent-question" maxlength="2048" placeholder="Ne öğrenmek istiyorsun?"></textarea></label>' : ""}
+          <label id="agent-delay-label">Çalıştırma zamanı<select class="input" id="agent-delay">
+            <option value="0">Şimdi</option><option value="60">1 dakika sonra</option><option value="900">15 dakika sonra</option>
+            <option value="3600">1 saat sonra</option><option value="86400">Yarın bu saatte</option></select></label>
+          <p id="agent-scope"></p>
+          <div><button id="agent-go" class="btn btn-primary">Ara</button></div>
+        </form>` : '<p class="mt-10">Kullanılabilir iş hakkı ve izinleri kontrol et.</p>'}`;
+      $("agent-remove").onclick = () => {
+        if (confirm("Ajan, özel notu, bekleyen işleri ve bu ajandaki sonuçlar silinsin mi?")) change({kind:"remove",agent:a.id});
+      };
+      if (a.model) $("agent-note-form").onsubmit = e => {
+        e.preventDefault();
+        change({kind:"note",agent:a.id,note:$("agent-note").value});
+      };
+      if (!$("agent-run")) return;
+      const asking = () => !a.search || $("agent-mode")?.value==="ask";
+      function toggle() {
+        const ask = asking();
+        if (a.search) {
+          $("agent-query").required=!ask;
+          $("agent-query-label").textContent=ask?"Kaynak araması (isteğe bağlı)":"Arama terimleri";
+        }
+        if (bound) {
+          $("agent-question-label").hidden=!ask;
+          $("agent-question").required=ask;
+        }
+        $("agent-delay-label").hidden=ask;
+        const later = $("agent-delay").value!=="0";
+        $("agent-go").textContent=ask?"Yerel modele sor":later?"Aramayı planla":"Ara";
+        $("agent-scope").textContent=ask?"Soru, kayıtlı not ve varsa en fazla beş kaynak satırı yalnız seçili yerel modele gönderilir.":
+          later?"Bu proje Studio’da açıkken çalışır. Kapalıysa yeniden açıldığında bir kez çalışır.":"Dosyalar cihazında aranır. Model çağrısı yapılmaz.";
+      }
+      $("agent-run").onchange = toggle;
+      toggle();
+      $("agent-run").onsubmit = e => {
+        e.preventDefault();
+        change({kind:"run",agent:a.id,query:$("agent-query")?.value.trim() || "",
+          question:asking()?$("agent-question").value.trim():null,delay_seconds:asking()?0:Number($("agent-delay").value)});
+      };
+    }
+
+    function renderHistory(a) {
+      const jobs = book.jobs.filter(j=>j.owner===a?.id || j.status==="expired").reverse();
+      history.innerHTML = jobs.length ? '<h4>'+(a?"İş geçmişi":"Süresi dolan işler")+'</h4>' : "";
+      for (const j of jobs) {
+        const row = document.createElement("article");
+        row.className = "agent-receipt";
+        const answer = j.result?.answer;
+        const targets = book.agents.filter(t=>t.id!==j.owner && t.search && (!t.expires_ms||t.expires_ms>j.due_ms)
+          && t.remaining>book.jobs.filter(w=>w.owner===t.id && w.status==="waiting").length);
+        const waiting = j.status==="waiting";
+        row.innerHTML = `
+          <div class="agent-between">
+            <strong>${esc(j.question || j.query || "Geçici ajan")}</strong>
+            <small class="${j.status==="completed"?"agent-done":j.error?"agent-problem":""}">${statuses[j.status]}</small>
+          </div>
+          <p>${date(j.finished_ms || j.due_ms)}${j.from ? " · Devralındı" : ""}
+            ${answer?" · "+answer.input_tokens+" giriş ve "+answer.output_tokens+" çıkış tokenı":""}</p>
+          ${answer?'<div class="agent-result">'+esc(answer.text)+(answer.truncated?" (Yanıt sınırı)":"")+'</div>':""}
+          ${j.error?'<div class="agent-problem">'+esc(j.error)+'</div>':""}
+          ${j.result && !j.result.hits.length && j.query?"<p>Eşleşme bulunamadı.</p>":""}
+          <div class="agent-actions">
+            ${waiting && !j.from && targets.length ? `<select class="input input-sm" aria-label="Hedef ajan">${targets.map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join("")}</select><button class="btn btn-secondary btn-xs" data-handoff>Devret</button>` : ""}
+            ${waiting?'<button class="btn btn-ghost btn-xs" data-cancel>İptal et</button>':""}
+            ${j.finished_ms?'<button class="btn btn-ghost btn-xs" data-forget>Kaydı sil</button>':""}
+          </div>`;
+        const controls=row.querySelector(".agent-actions");
+        controls.querySelector("[data-handoff]")?.addEventListener("click",()=>change({kind:"handoff",job:j.id,target:controls.querySelector("select").value}));
+        controls.querySelector("[data-cancel]")?.addEventListener("click",()=>change({kind:"cancel",job:j.id}));
+        controls.querySelector("[data-forget]")?.addEventListener("click",()=>{
+          if (confirm("Bu işin kaydı ve sonucu silinsin mi?")) change({kind:"forget",job:j.id});
+        });
+        for (const hit of j.result?.hits || []) {
+          const button=document.createElement("button");
+          button.className="agent-source";
+          button.innerHTML='<span>'+esc(hit.path)+' · '+hit.line+'. satır</span><code>'+esc(hit.excerpt)+'</code>';
+          button.onclick=async()=>{
+            const open=generation;
+            try {
+              const data=await api("GET","/api/workspace/file?"+new URLSearchParams({path:hit.path,line:hit.line,digest:hit.digest}));
+              if(open!==generation || !button.isConnected) return;
+              const block=document.createElement("pre");
+              block.className="agent-result";
+              block.textContent=data.context.lines.map((l,i)=>(data.context.start+i)+"   "+l).join("\n");
+              button.replaceWith(block);
+            } catch(e) {
+              if(open===generation) notice(e.message,true);
+            }
+          };
+          row.insertBefore(button,controls);
+        }
+        if(j.result?.more) controls.insertAdjacentHTML("beforebegin","<p>İlk beş eşleşme gösteriliyor.</p>");
+        history.appendChild(row);
+      }
+    }
+
+    function render(preserve=false) {
+      const list=$("agent-list");
+      list.replaceChildren();
+      const a=book.agents.find(t=>t.id===current);
+      for(const item of book.agents) {
+        const b=document.createElement("button");
+        b.className="agent-choice";
+        b.setAttribute("aria-pressed",String(item===a));
+        b.innerHTML='<span class="agent-avatar" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="2" y="5" width="12" height="9" rx="3"/><path d="M8 5V2M6 8v2m4-2v2"/><circle cx="8" cy="2" r="1"/></svg></span><strong>'+esc(item.name)+"</strong><small>"+(item.expires_ms?"Süreli":"Kalıcı")+" · "+item.remaining+" hak</small>";
+        b.onclick=()=>{if(!busy){current=item.id;notice();render();}};
+        list.appendChild(b);
+      }
+      if (!preserve) {
+        if(a) showAgent(a); else showCreate();
+        content.parentElement.scrollTop=0;
+      }
+      renderHistory(a);
+    }
+
+    async function change(operation=null, automatic=false) {
+      if (!panel.open) return;
+      if (busy) { if(automatic) pending=true; return; }
+      const issued=generation;
+      const old=book;
+      busy=true;
+      if (!automatic) content.inert=history.inert=true;
+      if (!automatic) notice(operation?.kind==="run"?"İş yürütülüyor…":"");
+      try {
+        const next=await api("POST","/api/agents",operation?
+          {action:"change",project:old.project,revision:old.revision,operation}:{action:"list"});
+        if(issued!==generation) return;
+        if(next.workspace!==state.data?.workspace || (old && old.project!==next.project)) {
+          panel.close();
+          toast("Proje değişti. Ajanları yeniden aç.","error");
+          return;
+        }
+        if(automatic && old && next.revision===old.revision && next.local_model?.id===old.local_model?.id) return;
+        book=next;
+        if(operation?.kind==="create") current=book.agents.at(-1).id;
+        if(operation?.kind==="handoff") current=operation.target;
+        if(!old || (current && !book.agents.some(a=>a.id===current))) current=book.agents[0]?.id;
+        const preserve=automatic && old && ((!current && $("agent-create")) ||
+          (current && old.agents.some(a=>a.id===current) && old.agents.find(a=>a.id===current)?.remaining===book.agents.find(a=>a.id===current)?.remaining))
+          && content.contains(document.activeElement);
+        notice(operation?.kind==="note"?"Özel not kaydedildi.":"");
+        render(preserve);
+      } catch(e) {
+        if(issued===generation) notice(e.message,true);
+      } finally {
+        if(issued===generation) {
+          busy=content.inert=history.inert=false;
+          if(pending) {pending=false;change(null,true);}
+        }
+      }
+    }
+    $("agent-close").onclick=()=>panel.close();
+    panel.onclose=reset;
+    $("agent-add").onclick=()=>{if(!busy && book){current=null;notice();render();$("agent-name").focus();}};
+    $("agent-refresh").onclick=()=>change();
+    return {
+      open() {
+        if(!state.data?.workspace){openWorkspaceModal();return;}
+        reset();
+        $("agent-path").textContent=shortPath(state.data.workspace);
+        panel.showModal();
+        change();
+      },
+      refresh:()=>change(null,true),
+      close:()=>{if(panel.open){reset();panel.close();}}
+    };
+  })();
+
   // ---- Modals ----
   function openModal(id) { $(id).classList.remove("hidden"); }
   function closeModal(id) { $(id).classList.add("hidden"); }
@@ -1605,6 +1867,7 @@
 
     es.addEventListener("tool", () => refreshBootstrap(true));
     es.addEventListener("message", () => refreshBootstrap(true));
+    es.addEventListener("agents_changed", agents.refresh);
     es.addEventListener("state_changed", () => {
       refreshBootstrap(true);
       if (state.activeTab === "diff" && !state.committingStage) loadDiffTab();
@@ -1632,6 +1895,7 @@
     document.querySelectorAll(".studio-nav button").forEach(btn => {
       btn.onclick = () => switchTab(btn.dataset.view);
     });
+    $("btn-agents").onclick = agents.open;
     $("btn-workspace").onclick = () => openWorkspaceModal();
     $("btn-model-pill").onclick = () => openSettingsModal();
     $("btn-settings").onclick = () => openSettingsModal();
@@ -1723,6 +1987,7 @@
 
     // Global keyboard shortcuts
     document.addEventListener("keydown", (e) => {
+      if ($("agent-panel").open) return;
       if (e.isComposing) return;
       if ((e.ctrlKey || e.metaKey) && ["p", "k"].includes(e.key.toLowerCase())) {
         e.preventDefault();

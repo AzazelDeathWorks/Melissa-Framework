@@ -20,6 +20,7 @@ Tarayıcının otomatik açılmasını istemiyorsanız `gui` sonrasına `--no-op
 2. **Görevler** bölümünden terminalde oluşturduğunuz kayıtları inceleyin. Etkin çalışma klasörüyle görev klasörünü karşılaştırın. Aynı veri dizinindeki diğer projelerin görevleri de listelenebilir.
 3. **Ayarlar** içinden kendi yerel sunucunuzu veya sağlayıcınızı seçin. Yerel kullanımda yalnız cihazınıza bağlı adresi, sunucunun desteklediği protokolü, model adını ve gerçek sınırları girin. Model çağrısına ayrıca izin verin. Seçtiğiniz uzak sağlayıcı, sohbet ve izinli bağlamı alabilir.
 4. **Plan** kipinde inceleme başlatın. Uygulama öncesinde proje yolunu, dosyaları, komutları ve görev kimliğini inceleyin. Bilinmeyen fiyat, eksik ortam veya güncelliğini yitirmiş kaynak işlemi durdurabilir. Plan kipinde yazma kapalıdır. İzin verdiğiniz dosyaları ve kontrolleri uygulamak için normal sohbete dönün. Geliştirme sürümünü önce atılabilir bir projede deneyin.
+5. **Kişisel ajanlar** bölümünden kalıcı veya süreli bir ajan oluşturun. Arama, soru, özel not, iş bütçesi ve zamanlayıcı için [ajan kılavuzuna](STUDIO_AGENTS_TR.md) bakın.
 
 Aynı deneme alanına ikinci bir terminalden bir görev ekleyebilirsiniz. Görevler panelinde Yenile düğmesini kullanın.
 

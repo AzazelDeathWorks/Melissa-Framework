@@ -1,5 +1,6 @@
 //! Local CLI host. Acknowledging a plan does not mint a process/model permit,
 //! execute a worker, or replace independent protected acceptance.
+mod agents;
 pub mod app;
 pub mod args;
 #[cfg(test)]

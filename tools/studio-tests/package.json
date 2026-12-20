@@ -1,6 +1,6 @@
 {
   "name": "melissa-studio-tests",
   "private": true,
-  "scripts": { "test": "node smoke.cjs" },
+  "scripts": { "test": "node smoke.cjs && node agents.cjs" },
   "devDependencies": { "playwright": "1.62.1" }
 }

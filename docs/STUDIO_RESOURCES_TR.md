@@ -56,3 +56,39 @@ STUDIO_SEARCH_ONLY=1 target/studio-resources target/release/melissa
 ```
 
 Varsayılan üç yeni süreçtir. `STUDIO_TRIALS=1` tek deneme, `STUDIO_IDLE_ONLY=1` yalnız boşta ölçüm çalıştırır. Geliştirme derlemesi için `CARGO_PROFILE_DEV_DEBUG=0` ile `--release` seçeneğini çıkarın ve `target/debug/melissa` kullanın. Linux otomatik testinde geliştirme sürümü için ilk eşikleri 40 MiB boşta, 64 MiB görev sırasında, en fazla dört iş parçacığı, 512 MiB süreç okuması ve iki saniye başına 25 ms boşta CPU olarak belirledik. Bunlar ilk gerileme kontrolleridir. Gerçek donanımdaki uzun süre, tüm alt süreçler, ekran, ağ, model, VM, Windows ve macOS ölçümleri tamamlanana kadar sistem geneli kaynak hedefi açık kalır.
+
+## Kişisel ajan sürümünde tekrar ölçüm
+
+Aşağıdaki değerler üç ayrı Linux x86-64 çalıştırmasının ortancasıdır. Önceki tablolar ajan paneli eklenmeden önceki sürüme aittir. Bunlar yalnızca başlangıç değerleridir. Küçük farklar için daha uzun örneklem gerekir.
+
+| İş yükü | Ölçüm |
+|---|---:|
+| Proje açık, henüz ajan paneli kullanılmamış servis | 9,7 MiB RSS, 7,6 ms hazır olma süresi |
+| Ajan panelinin liste isteği sonrasında boş kayıt | 10,9 MiB RSS |
+| 24 ajan tanımlanmış, çalışan iş yok | 11,5 MiB RSS, 3 iş parçacığı |
+| 24 kayıtlı ajandan biri 24 MiB dosyada tek arama yapıyor | 14,1 MiB tepe RSS, 43 ms geçen süre, 30 ms CPU |
+| Aynı aramada süreç okuma ve yazma sayaçlarının farkı | 51.394.073 bayt okuma, 9.319 bayt yazma |
+| 24 ajan ve bir arama sonucu için şifreli kayıt | 4.802 bayt |
+| 48 MiB proje için şifreli okuma görevi hazırlığı | 16,7 MiB tepe RSS, 589 ms geçen süre, 530 ms CPU |
+| Etkileşimli dosya araması, ikinci sorgu | 37,5 MiB RSS, 17 ms sorgu süresi |
+
+İki saniyelik boşta izleme sırasında 24 ajanlı süreçte CPU sayacında artış görülmedi. Bu aralık 60 saniyelik zamanlayıcı uzlaştırmasını kapsamaz. Üç denemede de doğrudan alt süreç örneği sıfırdı. Çok sayıda kayıt, eş zamanlı model çalıştırma anlamına gelmez. Gerçek model deneyi ayrıdır.
+
+Önceki süreç ölçümüne göre boşta servis 9,0 MiB'den 9,7 MiB'ye, etkileşimli ikinci arama 36,6 MiB'den 37,5 MiB'ye yükseldi. Her ikisi de izlenecek. Tek sorguluk ajan araması ilk geliştirme derlemesinde geçici tam indeks kuruyordu. Aynı 24 MiB veride ortanca tepe RSS 63,5 MiB idi. Bir seferde tek dosya okuyup en iyi beş sonucu saklayan sürümde 36,1 MiB oldu. Geliştirme derlemelerinde yaklaşık %43,2 düşüş ölçüldü. Aynı deneyde başlangıç belleği de değişti. Gözlenen düşüşün tamamı tek etkene bağlanamaz. Bu karşılaştırmada yalnız geliştirme sürümleri birbirleriyle kıyaslandı.
+
+### Yerel model ve tarayıcı
+
+Deneme için ayrı bir veri dizini, llama.cpp b13526, iki CPU iş parçacığı, 4096 bağlam, tek yuva ve Qwen2.5-Coder-0.5B-Instruct Q4_K_M kullanıldı. Model sunucusu çevrimdışı kipte çalıştı. Üç yeni süreç grubunun her birinde bir yerel API sorusu ve bir ayrı Chromium sorusu denendi. Seçili model ve sunucu dağıtım arşivine dahil edilmedi.
+
+| Ölçüm | Ortanca |
+|---|---:|
+| İlk soru sonunda Melissa tepe RSS | 15,1 MiB |
+| İlk soru sonunda yerel model sunucusu tepe RSS | 627,4 MiB |
+| İkinci soru sonrasında başsız Chromium süreçleri toplam PSS | 335,6 MiB |
+| İlk model isteğinde geçen süre | 1.059 ms |
+| Model sunucusu hazır olma süresi | 624 ms |
+| İlk sorguda sağlayıcının bildirdiği token | 164 giriş ve 6 çıkış |
+
+RSS bir sürecin bellekteki sayfalarını, PSS paylaşılan sayfaların oransal payını gösterir. Bu farklı zamanlardaki değerler toplanarak bir toplam tepe değeri elde edilemez. Tarayıcı ve model sunucusunun yükü çekirdekten belirgin şekilde büyüktür. Bu deney genel model kalitesini veya diğer uygulamalara göre token üstünlüğünü göstermez. Kaynaklar test projesiyle sınırlıdır.
+
+Tarayıcısız ayrı bir çalıştırmada Python test aracı, Melissa ve yerel model için strace ile gözlenen tüm IP hedefleri 127.0.0.1 ve ::1 oldu. Bu işlem ağ adreslerini denetler. Ağ bayt bütçesini, ayrı çalışan bilinmeyen sağlayıcıları veya tüm makineyi kapsamaz. Chromium kontrollerinde test sayfasından başka bir adrese giden istek görülmedi. Ölçümlerin tekrar komutları [kişisel ajan kılavuzunda](STUDIO_AGENTS_TR.md) yer alır.

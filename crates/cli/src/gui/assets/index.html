@@ -91,6 +91,8 @@
           </button>
           <nav class="studio-nav" aria-label="Çalışma alanı">
             <button data-view="tasks"><span>Görevler</span><span id="task-count"></span></button>
+            <button id="btn-agents"><span>Kişisel ajanlar</span>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="5" width="12" height="9" rx="3"/><path d="M8 5V2M6 8v3m4-3v3"/><circle cx="8" cy="2" r="1"/></svg></button>
             <button data-view="files">Proje dosyaları</button>
             <button data-view="diff">Değişiklikler</button>
             <button data-view="status">Kaynak kullanımı</button>
@@ -239,6 +241,28 @@
   </div>
 
   <!-- Settings & Provider Modal -->
+  <dialog id="agent-panel" aria-labelledby="agent-title">
+    <div class="modal-header">
+      <div><h3 id="agent-title">Kişisel ajanlar</h3><div id="agent-path" class="muted-xs"></div></div>
+      <div class="agent-actions">
+        <button id="agent-refresh" class="btn btn-ghost btn-sm">Yenile</button>
+        <button id="agent-close" class="icon-btn" aria-label="Ajanları kapat">✕</button>
+      </div>
+    </div>
+    <div class="agent-grid">
+      <section class="agent-sidebar" aria-label="Ajanlarım">
+        <button id="agent-add" class="btn btn-secondary btn-full">+ Yeni ajan</button>
+        <div id="agent-list"></div>
+        <div class="agent-privacy"><span aria-hidden="true"></span> Bu projeye özel</div>
+      </section>
+      <div class="agent-main">
+        <div id="agent-alert" role="status"></div>
+        <section id="agent-content"></section>
+        <section id="agent-history" aria-label="İş geçmişi"></section>
+      </div>
+    </div>
+  </dialog>
+
   <div id="modal-settings" class="modal-backdrop hidden">
     <div class="modal modal-lg">
       <div class="modal-header">
