@@ -71,7 +71,7 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("POST", "/api/chat/queue/add") => queue_add(ctx, req).await,
         ("POST", "/api/chat/queue/remove") => queue_remove(ctx, req).await,
         ("POST", "/api/chat/queue/clear") => queue_clear(ctx).await,
-        ("POST", "/api/execution/prepare") => execution_prepare(ctx).await,
+        ("POST", "/api/execution/prepare") => execution_prepare(ctx, req).await,
         ("POST", "/api/execution/approve") => execution_approve(ctx, req).await,
         ("POST", "/api/execution/resume") => execution_resume(ctx, req).await,
         ("POST", "/api/execution/cancel") => execution_cancel(ctx, req).await,
@@ -1004,8 +1004,68 @@ async fn queue_clear(ctx: Arc<SharedGui>) -> Response {
     Response::ok(json!({ "queue": [] }))
 }
 
-async fn execution_prepare(ctx: Arc<SharedGui>) -> Response {
+// Keep a single review for the same user intent, even after the browser
+// closes. The engine still validates the live source and execution contract.
+fn review_binding(app: &App, conv: &Conversation, task_id: &str) -> Result<String> {
+    let proposal = conv
+        .proposal
+        .as_ref()
+        .ok_or(Error::Conflict("Çalışma önerisi artık geçerli değil."))?;
+    Ok(crate::digest(&crate::app::bytes(&(
+        "melissa.studio-review/v1",
+        &conv.id,
+        conv.workspace()?,
+        task_id,
+        proposal,
+        app.settings()?.digest()?,
+        settings::read(app)?.spending_micro_usd,
+        conv.cost_micro_usd,
+    ))?))
+}
+
+fn check_review(app: &App, conv: &Conversation, task_id: &str) -> Result {
+    if conv.plan
+        || conv.pending.is_some()
+        || conv.last_task.as_deref() != Some(task_id)
+        || conv.pending_review.as_deref() != Some(review_binding(app, conv, task_id)?.as_str())
+    {
+        return Err(Error::Conflict(
+            "Görev, bütçe veya öneri değişti. Kapsamı tekrar incele.",
+        ));
+    }
+    Ok(())
+}
+
+fn prepare_once(
+    app: &App,
+    conv: &mut Conversation,
+    create: impl FnOnce(&App, &Conversation) -> Result<Value>,
+) -> Result<Value> {
+    conv.edit_current(app, |current| {
+        if let Some(id) = current.last_task.as_deref() {
+            let task = app.show(id)?;
+            if task["approval"]["pending"] == true {
+                check_review(app, current, id)?;
+                return Ok(task);
+            }
+        }
+        let task = create(app, current)?;
+        let id = task["task_id"].as_str().ok_or(Error::Store)?;
+        current.pending_review = Some(review_binding(app, current, id)?);
+        current.last_task = Some(id.to_owned());
+        Ok(task)
+    })
+}
+
+async fn execution_prepare(ctx: Arc<SharedGui>, req: Request) -> Response {
+    let body = match req.json_body() {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
     let mut guard = ctx.state.lock().await;
+    if stale_conversation(&body, guard.conversation.as_ref()) {
+        return Response::error(409, "conflict", "Konuşma değişti. Öneriyi tekrar aç.");
+    }
     if guard.active_job.is_some() {
         return Response::error(
             409,
@@ -1101,7 +1161,10 @@ async fn execution_prepare(ctx: Arc<SharedGui>) -> Response {
             "Proje ortamı hazır değil; Çalışma Alanı / Doctor panelini kontrol et.",
         );
     }
-    let value = match execution::create_task(&app, conv) {
+    if conv.pending.is_some() {
+        return Response::error(409, "conflict", "Önce sonucu belirsiz işlemi kontrol et.");
+    }
+    let value = match prepare_once(&app, conv, execution::create_task) {
         Ok(v) => v,
         Err(e) => return Response::from_cli_error(e),
     };
@@ -1109,8 +1172,7 @@ async fn execution_prepare(ctx: Arc<SharedGui>) -> Response {
         Some(id) => id.to_owned(),
         None => return Response::error(500, "store_integrity", "Görev kimliği oluşturulamadı."),
     };
-    conv.last_task = Some(task_id.clone());
-    let _ = conv.save(&app);
+    let conversation_id = conv.id.clone();
     let progress = app.progress(&task_id).unwrap_or(Value::Null);
     let checks_view: Vec<Value> = contract
         .checks
@@ -1131,6 +1193,9 @@ async fn execution_prepare(ctx: Arc<SharedGui>) -> Response {
     );
     Response::ok(json!({
         "task_id": task_id,
+        "conversation_id": conversation_id,
+        "workspace": ws,
+        "approved_models": value["execution_plan"]["approved_models"],
         "approval": value["approval"],
         "summary": proposal.summary,
         "goal": proposal.goal,
@@ -1167,16 +1232,19 @@ async fn execution_approve(ctx: Arc<SharedGui>, req: Request) -> Response {
             "API kullanım onayı kapalı; görev başlatılamadı.",
         );
     }
-    if let Err(e) = app.approve(task_id, request_id, digest) {
-        return Response::from_cli_error(e);
+    if stale_conversation(&body, guard.conversation.as_ref()) {
+        return Response::error(409, "conflict", "Konuşma değişti. Kapsamı tekrar aç.");
     }
     let Some(conv) = guard.conversation.as_mut() else {
-        return Response::error(400, "usage", "Etkin konuşma bulunamadı.");
+        return Response::error(409, "conflict", "Etkin konuşma bulunamadı.");
     };
-    conv.plan = false;
-    conv.last_task = Some(task_id.to_owned());
-    conv.proposal = None;
-    if let Err(e) = conv.save(&app) {
+    if let Err(e) = conv.edit_current(&app, |current| {
+        check_review(&app, current, task_id)?;
+        app.approve(task_id, request_id, digest)?;
+        current.pending_review = None;
+        current.proposal = None;
+        Ok(())
+    }) {
         return Response::from_cli_error(e);
     }
     let session_id = conv.id.clone();
@@ -2494,4 +2562,78 @@ async fn get_task_detail(ctx: Arc<SharedGui>, req: Request) -> Response {
         "progress": progress,
         "events": events,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::console::chat::Proposal;
+
+    #[test]
+    fn browser_review_reopens_one_task_and_rejects_stale_tabs_and_changed_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), "ilk sürüm").unwrap();
+        let app = console::open_app(&dir.path().join("home")).unwrap();
+        let mut settings: Settings = serde_json::from_slice(include_bytes!(
+            "../../../../examples/cli/settings.template.json"
+        ))
+        .unwrap();
+        settings.context_tokens = 32_000;
+        settings.max_output_tokens = 4096;
+        settings.model = "review-test".into();
+        settings.endpoint = "http://127.0.0.1:39901/v1/responses".into();
+        settings.credential = Credential::None;
+        settings.rate_card.source = PriceSource::Unknown;
+        app.save_settings(&settings).unwrap();
+        let mut conv = Conversation::new(&root, &settings).unwrap();
+        conv.proposal = Some(Proposal {
+            goal: "Kaynağı incele".to_owned(),
+            paths: vec!["a.txt".to_owned()],
+            source_digest: Repository::open(&root, Default::default(), vec![])
+                .unwrap()
+                .snapshot(&AtomicBool::new(false))
+                .unwrap()
+                .digest,
+            summary: "İlk plan".to_owned(),
+            checks: Default::default(),
+        });
+        conv.save(&app).unwrap();
+        let mut stale = conv.clone();
+        let first = prepare_once(&app, &mut conv, |app, c| {
+            app.create(
+                c.workspace()?,
+                "Kaynağı incele",
+                "melissa.code.implementer",
+                vec![],
+            )
+        })
+        .unwrap();
+        let id = first["task_id"].as_str().unwrap();
+        let never = |_: &App, _: &Conversation| -> Result<Value> { panic!("duplicate task") };
+        assert!(prepare_once(&app, &mut stale, never).is_err());
+        let mut restored = console::chat::load(&app, &conv.id).unwrap();
+        let second = prepare_once(&app, &mut restored, never).unwrap();
+        assert_eq!(first["approval"], second["approval"]);
+        assert_eq!(app.list().unwrap()["tasks"].as_array().unwrap().len(), 1);
+        check_review(&app, &restored, id).unwrap();
+        let mut wrong = restored.clone();
+        wrong.id = "other-conversation".into();
+        assert!(check_review(&app, &wrong, id).is_err());
+        assert!(check_review(&app, &restored, "other-task").is_err());
+        wrong = restored.clone();
+        wrong.cost_micro_usd = Some(100);
+        assert!(check_review(&app, &wrong, id).is_err());
+        restored
+            .proposal
+            .as_mut()
+            .unwrap()
+            .paths
+            .push("b.txt".into());
+        assert!(check_review(&app, &restored, id).is_err());
+        assert!(prepare_once(&app, &mut restored, never).is_err());
+        assert_eq!(app.show(id).unwrap()["approval"]["pending"], true);
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "ilk sürüm");
+    }
 }

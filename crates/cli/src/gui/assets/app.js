@@ -232,6 +232,11 @@
         $("project-submit").disabled = false;
         if (state.activeTab === "files") loadFilesTab("");
       }
+      if (state.pendingApproval && (data.active_conversation?.id !== state.pendingApproval.conversation_id ||
+          data.active_conversation?.last_task !== state.pendingApproval.task_id)) {
+        state.pendingApproval = null;
+        closeModal("modal-approval");
+      }
       state.data = data;
       renderAll();
       $("connection-warning").classList.toggle("hidden", !state.disconnected);
@@ -1113,15 +1118,22 @@
   }
 
   async function openApplyModal() {
+    const prepare = $("btn-apply-proposal");
+    if (prepare.disabled) return;
+    prepare.disabled = true;
     try {
-      const contract = await api("POST", "/api/execution/prepare", {});
+      await flushDraft();
+      const contract = await api("POST", "/api/execution/prepare", {conversation_id: conversationId()});
+      if (contract.conversation_id !== conversationId()) throw Error("Konuşma değişti. Öneriyi yeniden aç.");
       state.pendingApproval = contract;
       const paths = (contract.paths || []).map((p) => "<li><code>" + escapeHtml(p) + "</code></li>").join("");
       const checks = (contract.checks || [])
         .map((c) => "<li><code>" + escapeHtml(c.id + ": " + c.executable + " " + (c.argv || []).join(" ")) + "</code></li>")
         .join("");
       $("approval-body").innerHTML =
-        '<div class="card"><div class="card-title">Görev Özeti</div><p class="muted-sm">' + escapeHtml(contract.summary || contract.goal) + "</p></div>" +
+        '<div class="card"><div class="card-title">Görev ve çalışma klasörü</div><code>' +
+        escapeHtml(contract.task_id) + "<br>" + escapeHtml(contract.workspace) +
+        '</code><p class="muted-sm">' + escapeHtml(contract.summary || contract.goal) + "</p></div>" +
         '<div class="card"><div class="card-title">İzin Verilen Yazma Dosyaları</div><ul>' + (paths || "<li>Yok (salt okunur)</li>") + "</ul></div>" +
         '<div class="card"><div class="card-title">Doğrulama Komutları</div><ul>' + (checks || "<li>Yok</li>") + "</ul></div>" +
         '<div class="card"><div class="card-title">Onay Özeti (Digest)</div><div class="muted-xs" style="font-family:var(--font-mono);word-break:break-all;">' +
@@ -1129,6 +1141,8 @@
       openModal("modal-approval");
     } catch (e) {
       toast(e.message, "error");
+    } finally {
+      prepare.disabled = false;
     }
   }
 
@@ -1561,9 +1575,11 @@
     $("btn-apply-proposal").onclick = () => openApplyModal();
     $("btn-confirm-approval").onclick = async () => {
       const c = state.pendingApproval;
-      if (!c) return;
+      if (!c || $("btn-confirm-approval").disabled) return;
+      $("btn-confirm-approval").disabled = true;
       try {
         await api("POST", "/api/execution/approve", {
+          conversation_id: c.conversation_id,
           task_id: c.task_id,
           request_id: c.approval.request_id,
           digest: c.approval.digest,
@@ -1572,6 +1588,10 @@
         toast("Görev onaylandı ve başlatıldı.", "success");
       } catch (e) {
         toast(e.message, "error");
+      } finally {
+        state.pendingApproval = null;
+        closeModal("modal-approval");
+        $("btn-confirm-approval").disabled = false;
       }
     };
 
