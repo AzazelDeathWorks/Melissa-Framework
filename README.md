@@ -6,7 +6,9 @@ Genel ajan/worker tanımları, skill paketleri, tipli sözleşmeler, kalıcılı
 
 ## CLI — 0.3.0-alpha.6
 
-Melissa tek bir terminal oturumudur. Proje klasöründe `melissa` yazın ve isteğinizi anlatın. Proje seçilmemişse terminalden klasör seçebilir veya oluşturabilirsiniz.
+[Melissa Studio](docs/CLI_DESKTOP_TR.md) aynı yerel kayıtlarla tarayıcıda çalışır. Proje klasöründe `melissa gui --workspace .` komutunu kullanın. [Entegrasyon durumu ve doğrulama kapsamı](docs/STUDIO_PROGRESS_TR.md) bu dalda test edilenleri gösterir.
+
+Terminal için proje klasöründe `melissa` yazın ve isteğinizi anlatın. Proje seçilmemişse terminalden klasör seçebilir veya oluşturabilirsiniz.
 
 - `/config` veya `/settings`: sağlayıcı, güvenli anahtar saklama, model ve tercihler.
 - `/model`: kayıtlı modeller veya sağlayıcının desteklediği model listesi.
@@ -16,7 +18,7 @@ Melissa tek bir terminal oturumudur. Proje klasöründe `melissa` yazın ve iste
 
 [Windows kurulumu](docs/QUICKSTART_WINDOWS.md) · [Terminal kullanımı](docs/CLI_TR.md) · [Teknik otomasyon](docs/CLI_CAPABILITIES_TR.md) · [Eklentiler](docs/EXTENSIONS_TR.md)
 
-Aktif ürün kapsamı 6 Core ve 12 Code profilidir. Genel tanımlar diğer alanları yeniden etkinleştirmez. Ürünün masaüstü GUI paketi kaldırılmıştır; web geliştirme, tarayıcı testi ve önizleme araçları korunur.
+Aktif ürün kapsamı 6 Core ve 12 Code profilidir. Genel tanımlar diğer alanları yeniden etkinleştirmez. Studio arayüzü CLI ikilisine gömülüdür. Web geliştirme, tarayıcı testi ve önizleme araçları da kullanılabilir.
 
 - Proje bazlı şifreli bellek, kaynak yeniliği denetimi ve kullanıcı onaylı kayıtlar.
 - Skill paketleri, bağlam araçları ve izole yardımcı script çalıştırma.
