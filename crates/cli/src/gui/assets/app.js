@@ -18,6 +18,15 @@
 
   const state = {
     data: null,
+    bootRequest: 0,
+    taskRequest: 0,
+    diffRequest: 0,
+    undoRequest: 0,
+    taskLimit: 30,
+    draftWrites: Promise.resolve(),
+    pendingDraft: null,
+    editProviderConfig: null,
+    fetchedModelsConfig: null,
     activeTab: "diff",
     toolsExpanded: false,
     searchQuery: "",
@@ -57,6 +66,8 @@
     const el = document.createElement("div");
     el.className = "toast " + kind;
     el.textContent = message;
+    if (narrow.matches) container.replaceChildren();
+    else if (container.children.length >= 3) container.firstElementChild.remove();
     container.appendChild(el);
     setTimeout(() => el.remove(), kind === "error" ? 6000 : 3200);
   }
@@ -203,10 +214,20 @@
 
   // ---- Bootstrap & Render ----
   async function refreshBootstrap(silent = false) {
+    const request = ++state.bootRequest;
     try {
-      state.data = await api("GET", "/api/bootstrap");
+      const data = await api("GET", "/api/bootstrap");
+      if (request !== state.bootRequest) return;
+      if (state.data?.workspace !== data.workspace) {
+        state.selectedTaskDetail = null;
+        state.taskRequest++;
+      }
+      state.data = data;
       renderAll();
+      $("connection-warning").classList.toggle("hidden", !state.disconnected);
     } catch (e) {
+      if (request !== state.bootRequest) return;
+      $("connection-warning").classList.remove("hidden");
       if (!silent) toast(e.message, "error");
     }
   }
@@ -290,7 +311,7 @@
         return (
           '<div class="' + cls + '" data-conv-id="' + escapeHtml(c.id) + '">' +
           '<div class="conv-title">' + escapeHtml(c.title || "Yeni konuşma") + "</div>" +
-          '<div class="conv-meta"><span>' + escapeHtml(c.model) + "</span><span>· " + c.message_count + " msg</span>" + badges.join("") + "</div>" +
+          '<div class="conv-meta"><span>' + escapeHtml(c.model) + "</span><span>· " + c.message_count + " mesaj</span>" + badges.join("") + "</div>" +
           "</div>"
         );
       })
@@ -303,7 +324,7 @@
     const banners = [];
     if (!d.settings) {
       banners.push(
-        '<div class="banner banner-info"><span>Başlamak için bir model sağlayıcısı ve API anahtarı yapılandır (13 hazır sağlayıcı veya özel/yerel sunucu).</span><button class="btn btn-primary btn-xs" id="banner-open-settings">Sağlayıcı Ekle</button></div>'
+        '<div class="banner banner-info"><span>Başlamak için yerel modelini veya API sağlayıcını bağla.</span><button class="btn btn-primary btn-xs" id="banner-open-settings">Sağlayıcı Ekle</button></div>'
       );
     } else if (!d.preferences.api_consent) {
       banners.push(
@@ -383,6 +404,96 @@
       " (" + files + " dosya)";
   }
 
+  // The Studio welcome art lives entirely on the device. No remote fonts or assets.
+  let stopWave;
+  function drawWave(canvas) {
+    if (!window.ResizeObserver) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let frame = 0,
+      last = -100,
+      start = performance.now();
+    let ww = 0,
+      h = 0;
+    const noMotion = matchMedia("(prefers-reduced-motion:reduce)");
+    function render(now) {
+      const dx = Math.min(2, devicePixelRatio);
+      if (ww !== canvas.offsetWidth || h !== canvas.offsetHeight) {
+        ww = canvas.offsetWidth;
+        h = canvas.offsetHeight;
+        canvas.width = ww * dx;
+        canvas.height = h * dx;
+        ctx.scale(dx, dx);
+      }
+      const t = noMotion.matches ? 0 : (now - start) / 9500;
+      ctx.clearRect(0, 0, ww, h);
+      if (ww === 0) return;
+      ctx.globalCompositeOperation = "lighter";
+      for (let j = 0; j < 3; j++) {
+        const g = ctx.createLinearGradient(0, 0, ww, 0);
+        [
+          "#4331dd00",
+          "#7968ff",
+          "#9762ff",
+          "#615aff",
+          "#458bff",
+          "#765bf7",
+          "#624dc800",
+        ].forEach((s, i) =>
+          g.addColorStop([0, 0.18, 0.35, 0.53, 0.72, 0.86, 1][i], s),
+        );
+        ctx.strokeStyle = g;
+        for (let i = 0; i < 26; i++) {
+          ctx.beginPath();
+          const b = i / 26;
+          ctx.lineWidth = i === 12 ? 1.25 : 0.67;
+          ctx.globalAlpha =
+            (0.06 + 0.18 * Math.sin(b * Math.PI)) * (j === 2 ? 0.42 : 1);
+          for (let x = 0; x <= ww + 3; x += 4) {
+            const p = x / ww,
+              phase = Math.sin(6 * t + j) * 0.42;
+            const y =
+              h *
+                (0.52 +
+                  0.042 * Math.sin(11 * p + phase) +
+                  Math.max(0, Math.sin(Math.PI * p)) ** 0.7 *
+                    ((0.12 + 0.09 * b) *
+                      Math.sin(12 * p + phase + b * 1.45 + j * 1.5) +
+                      0.125 * Math.sin(7 * p - 1.3 * b + j + phase) -
+                      0.058 * Math.sin(21 * p - b + j + phase))) +
+              (b - 0.5) * h * 0.21;
+            x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          }
+          ctx.stroke();
+        }
+      }
+      for (let i = 1; i < 76; i++) {
+        const x = (ww * ((i * 37) % 79)) / 79,
+          y = h * (0.14 + (0.66 * ((i * 79) % 83)) / 83);
+        ctx.fillStyle = i % 2 ? "#9893ff" : "#72a6fe";
+        ctx.globalAlpha = 0.19 + 0.23 * (Math.sin(i + t * 7) + 1);
+        ctx.beginPath();
+        ctx.arc(x, y, i % 6 === 1 ? 1.12 : 0.57, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    function animate(now) {
+      if (now - last > 62 && !document.hidden) {
+        render(now);
+        last = now;
+      }
+      if (!noMotion.matches) frame = requestAnimationFrame(animate);
+    }
+    const ro = new ResizeObserver(() => render(performance.now()));
+    ro.observe(canvas);
+    animate(start);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }
+
   function renderMessages() {
     const list = $("messages-list");
     const d = state.data;
@@ -392,18 +503,29 @@
     const notices = d.notices || [];
 
     if (!msgs.length && !job && !notices.length) {
-      list.innerHTML =
-        '<div class="welcome-card">' +
-        '<h2 class="welcome-title">Melissa Agent Workbench</h2>' +
-        '<p class="welcome-sub">Model öneri üretir; dosya erişimi, yetki, doğrulama ve kabul kontrolü yerel host çekirdeğinde kalır.</p>' +
-        '<div class="starter-grid">' +
-        '<button class="starter-btn" data-prompt="Bu projenin mimarisini özetle ve kritik dosyaları listele.">Mimariyi İncele<small>Salt okunur keşif ve özet</small></button>' +
-        '<button class="starter-btn" data-prompt="/plan ">Plan Modunda Tasarla<small>Yazma yetkisi olmadan adım adım plan</small></button>' +
-        '<button class="starter-btn" data-action="settings">Sağlayıcı &amp; Model Ayarla<small>13 hazır sağlayıcı veya özel/yerel uç nokta</small></button>' +
-        '<button class="starter-btn" data-action="workspace">Çalışma Klasörü Bağla<small>Proje dosyalarını ve Doctor durumunu gör</small></button>' +
-        "</div></div>";
+      if (!list.querySelector(".welcome-card")) {
+        list.innerHTML = `
+          <div class="welcome-card">
+            <canvas class="studio-wave" aria-hidden="true"></canvas>
+            <div class="studio-kicker">MELISSA STUDIO</div>
+            <h1 class="welcome-title">Bugün ne yapalım?</h1>
+            <p class="welcome-sub"></p>
+            <div class="starter-grid">
+              <button class="starter-btn" data-prompt="Projenin mimarisini özetle. Önemli dosyaları satır numaralarıyla göster.">Projeyi incele<small>Dosyaları ve bağlantıları bul</small></button>
+              <button class="starter-btn" data-action="plan">Bir plan oluştur<small>Yazma izni vermeden adımları gör</small></button>
+              <button class="starter-btn" data-action="settings">Model seç<small>Yerel model, API veya Fusion</small></button>
+              <button class="starter-btn" data-action="workspace">Proje aç<small>Cihazından bir klasör seç</small></button>
+            </div>
+          </div>`;
+        stopWave = drawWave(list.querySelector("canvas"));
+      }
+      list.querySelector(".welcome-sub").textContent = d.workspace
+        ? shortPath(d.workspace) + " · " + (d.settings?.model || "Model seçilmedi")
+        : "Bir proje klasörü seçerek başla.";
       return;
     }
+    stopWave?.();
+    stopWave = null;
 
     // Map tool results by call_id so we attach them cleanly to tool calls.
     const toolResults = new Map();
@@ -548,15 +670,12 @@
         : "Enter gönder · Shift+Enter satır";
     }
 
-    // Sync saved draft when switching conversations or restoring into an empty input.
+    // Never restore a stale snapshot over an input the user just cleared.
     const input = $("composer-input");
     const convId = conv ? conv.id : null;
     if (convId !== state.lastRenderedConvId) {
       state.lastRenderedConvId = convId;
       input.value = (conv && conv.draft) || "";
-      autoResizeComposer();
-    } else if (conv && conv.draft && !input.value) {
-      input.value = conv.draft;
       autoResizeComposer();
     }
   }
@@ -564,16 +683,21 @@
   // ---- Right Inspector Tabs ----
   async function loadDiffTab() {
     const el = $("diff-content");
+    const request = ++state.diffRequest;
+    state.undoRequest++;
+    state.undoPreview = null;
     el.innerHTML = '<div class="muted-xs">Yükleniyor...</div>';
     try {
       const [diffData, undoData] = await Promise.all([
         api("GET", "/api/diff"),
-        api("GET", "/api/undo/changes").catch(() => ({ receipts: [] })),
+        api("GET", "/api/undo/changes").catch(e => ({ error: e.message })),
       ]);
+      if (state.diffRequest !== request) return;
       state.diffData = diffData;
       state.undoChanges = undoData;
       renderDiffTab();
     } catch (e) {
+      if (state.diffRequest !== request) return;
       el.innerHTML = '<div class="msg-notice error">' + escapeHtml(e.message) + "</div>";
     }
   }
@@ -621,6 +745,9 @@
       renderDiffLines(d.workspace_git_diff) +
       "</div></div>";
 
+    if (state.undoChanges?.error) {
+      html += '<div class="msg-notice error">Geri alma kayıtları okunamadı. ' + escapeHtml(state.undoChanges.error) + '</div>';
+    }
     const receipts =
       (state.undoChanges && (state.undoChanges.receipts || state.undoChanges.changes)) || [];
     if (receipts.length) {
@@ -732,69 +859,112 @@
       escapeHtml((d.resources && d.resources.report) || "") + "</pre></div>";
   }
 
+  const taskNames = {
+    created: "Oluşturuldu", planned: "Planlandı", awaiting_approval: "Onay bekliyor",
+    queued: "Sırada", leased: "Atandı", running: "Çalışıyor", verifying: "Doğrulanıyor",
+    repairing: "Düzeltiliyor", outcome_unknown: "Sonuç belirsiz", needs_reconciliation: "İnceleme gerekli",
+    blocked: "Engellendi", completed: "Tamamlandı", failed: "Başarısız",
+    cancelled: "İptal edildi", timed_out: "Zaman aşımı", store_busy: "Kayıt meşgul"
+  };
+
+  function taskDetail(detail) {
+    const t = detail.task;
+    const budget = t.model_budget || {};
+    const cost = budget.unknown_cost_requests || budget.unknown_requests
+      ? "Kesinleşmedi" : formatUsd(budget.known_cost_micro_usd);
+    const fields = [
+      ["Görev kimliği", t.task_id], ["Proje", t.workspace],
+      ["Durum", taskNames[t.state] || t.state], ["Sürüm", t.version],
+      ["Model maliyeti", cost], ["Onay", t.approval?.pending ? "Bekliyor" : null],
+    ];
+    return `<article class="card task-summary">
+      <button class="btn btn-ghost btn-xs task-close-btn">Kapat</button>
+      <h3>${escapeHtml(t.goal)}</h3>
+      <dl>${fields.filter(([,v]) => v != null).map(([k,v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>
+      <details><summary>Kaynak, bütçe ve olay kayıtları</summary>
+        <pre class="status-pre">${escapeHtml(JSON.stringify(detail,null,2))}</pre>
+      </details></article>`;
+  }
+
   function renderTasksTab() {
     const el = $("tasks-content");
-    if (state.data?.tasks?.unavailable) {
+    const data = state.data?.tasks;
+    const tasks = data?.tasks || [];
+    $("task-count").textContent = data?.unavailable ? "—" : String(tasks.length);
+    if (data?.unavailable) {
       el.textContent = "Görev deposu şu anda okunamıyor. Kaydı yenile.";
       return;
     }
-    const tasks = state.data?.tasks?.tasks || [];
+    const q = $("task-filter").value.trim().toLocaleLowerCase("tr");
+    const rows = tasks.filter(t => [t.task_id, t.goal, t.state, taskNames[t.state]]
+      .some(s => String(s ?? "").toLocaleLowerCase("tr").includes(q)));
     let html = "";
-    if (!tasks.length) {
-      html += '<div class="muted-xs">Henüz native görev kaydı yok.</div>';
-    } else {
-      for (const t of tasks.slice(0, 30)) {
-        const id = t.task_id || t.id || "";
-        const goal = t.goal || "";
-        const st = t.state || t.status || "";
-        html +=
-          '<div class="provider-row"><div><div class="conv-title">' + escapeHtml(id) + '</div><div class="muted-xs">' + escapeHtml(goal.slice(0, 70)) + ' · ' + escapeHtml(st) + '</div></div>' +
-          '<div class="provider-actions">' +
-          '<button class="btn btn-ghost btn-xs task-inspect-btn" data-id="' + escapeHtml(id) + '">İncele</button>' +
-          '<button class="btn btn-secondary btn-xs task-resume-btn" data-id="' + escapeHtml(id) + '">Sürdür</button>' +
-          '<button class="btn btn-ghost btn-xs task-cancel-btn" data-id="' + escapeHtml(id) + '">İptal</button>' +
-          "</div></div>";
+    const detail = state.selectedTaskDetail;
+    if (detail) {
+      const row = rows.find(t => t.task_id === detail.task.task_id);
+      if (row && ((row.state === detail.task.state && row.version === detail.task.version) || (row.state === "store_busy" && detail.task.live))) {
+        html = taskDetail(detail);
+      } else {
+        state.selectedTaskDetail = null;
       }
     }
-    if (state.selectedTaskDetail) {
-      html +=
-        '<div class="card mt-10"><div class="card-title">Görev Ayrıntısı</div><pre class="status-pre mt-10">' +
-        escapeHtml(JSON.stringify(state.selectedTaskDetail, null, 2)) + "</pre></div>";
+    if (!rows.length) html += '<p class="muted-sm">' + (tasks.length ? "Eşleşen görev yok." : "Henüz görev yok.") + "</p>";
+    for (const t of rows.slice(0, state.taskLimit)) {
+      const id = escapeHtml(t.task_id);
+      const canResume = ["queued","blocked","running"].includes(t.state) && !state.data.active_job;
+      const canCancel = ["created","planned","awaiting_approval","queued","blocked","running","store_busy"].includes(t.state);
+      html += `<article class="task-row">
+        <span class="pill pill-muted">${escapeHtml(taskNames[t.state] || t.state)}</span>
+        <h3>${escapeHtml(t.goal || "Görev")}</h3><code>${id}</code>
+        <div class="provider-actions">
+          <button class="btn btn-secondary btn-xs task-inspect-btn" data-id="${id}">İncele</button>
+          ${canResume ? `<button class="btn btn-ghost btn-xs task-resume-btn" data-id="${id}">Sürdür</button>` : ""}
+          ${canCancel ? `<button class="btn btn-ghost btn-xs task-cancel-btn" data-id="${id}">İptal</button>` : ""}
+        </div></article>`;
     }
+    if (rows.length > state.taskLimit) html += '<button class="btn btn-secondary task-more-btn">Daha fazla göster</button>';
     el.innerHTML = html;
   }
 
   // ---- Actions ----
-  async function sendMessage(overrideText = null) {
+  function conversationId() {
+    return state.data?.active_conversation?.id ?? null;
+  }
+
+  async function sendMessage(overrideText = null, queueOnly = false) {
     const input = $("composer-input");
-    const raw = (overrideText !== null ? overrideText : input.value).trim();
-    if (!raw) return;
-
-    // Handle slash commands directly!
-    if (raw.startsWith("/")) {
-      const handled = await handleSlashCommand(raw);
-      if (handled) {
-        if (overrideText === null) {
-          input.value = "";
-          autoResizeComposer();
-          saveDraft("");
-        }
-        return;
-      }
-    }
-
-    if (overrideText === null) {
-      input.value = "";
-      autoResizeComposer();
-    }
+    const original = input.value;
+    const raw = (overrideText ?? original).trim();
+    if (!raw || state.submitting) return;
+    const conversation_id = conversationId();
+    state.submitting = true;
     try {
-      await api("POST", "/api/chat/send", { text: raw });
+      if (overrideText === null) {
+        clearTimeout(state.draftTimer);
+        state.pendingDraft = null;
+        await state.draftWrites;
+      }
+      if (conversationId() !== conversation_id) throw new Error("Konuşma değişti. Mesaj gönderilmedi.");
+      if (queueOnly) {
+        await api("POST", "/api/chat/queue/add", {text: raw, conversation_id});
+        toast("Mesaj kuyruğa eklendi.", "success");
+      } else if (!raw.startsWith("/") || !await handleSlashCommand(raw, conversation_id)) {
+        await api("POST", "/api/chat/send", {text: raw, conversation_id});
+      }
+      if (overrideText === null && conversationId() === conversation_id && input.value === original) {
+        input.value = "";
+        autoResizeComposer();
+        saveDraft("");
+      }
     } catch (e) {
+      if (conversationId() === conversation_id) saveDraft(input.value);
       toast(e.message, "error");
+    } finally {
+      state.submitting = false;
     }
   }
 
-  async function handleSlashCommand(raw) {
+  async function handleSlashCommand(raw, conversation_id = conversationId()) {
     const [cmd, ...rest] = raw.split(/\s+/);
     const arg = rest.join(" ").trim();
     switch (cmd) {
@@ -821,8 +991,7 @@
           await setPlanMode(!cur);
           return true;
         }
-        await setPlanMode(true);
-        await api("POST", "/api/chat/send", { text: arg, plan: true });
+        await api("POST", "/api/chat/send", { text: arg, plan: true, conversation_id });
         return true;
       case "/apply":
         await openApplyModal();
@@ -845,14 +1014,14 @@
         return true;
       case "/queue":
         if (arg) {
-          await api("POST", "/api/chat/queue/add", { text: arg });
+          await api("POST", "/api/chat/queue/add", { text: arg, conversation_id });
           toast("Kuyruğa eklendi.", "success");
         } else {
           toast("Bekleyen mesaj: " + ((state.data && state.data.queue && state.data.queue.length) || 0));
         }
         return true;
       case "/compact":
-        await api("POST", "/api/chat/send", { text: "/compact" });
+        await api("POST", "/api/chat/send", { text: "/compact", conversation_id });
         return true;
       case "/exit":
         await shutdownApp();
@@ -873,9 +1042,10 @@
 
   async function createNewConversation() {
     try {
+      await flushDraft();
       await api("POST", "/api/chat/new", {});
-      $("composer-input").value = "";
-      autoResizeComposer();
+      if (narrow.matches) showPanel("sidebar", false);
+      await refreshBootstrap();
       toast("Yeni konuşma açıldı.", "success");
     } catch (e) {
       toast(e.message, "error");
@@ -904,6 +1074,7 @@
 
   async function shutdownApp() {
     try {
+      await flushDraft();
       await api("POST", "/api/shutdown", {});
       toast("Melissa GUI kapatılıyor...", "info");
       if (state.sse) state.sse.close();
@@ -912,10 +1083,24 @@
     }
   }
 
+  function flushDraft() {
+    clearTimeout(state.draftTimer);
+    const pending = state.pendingDraft;
+    if (!pending) return state.draftWrites;
+    state.pendingDraft = null;
+    // Preserve the order of keystrokes even when a disk write is slow.
+    const write = state.draftWrites.then(() => api("POST", "/api/chat/draft", pending));
+    state.draftWrites = write.catch(() => {});
+    return write;
+  }
+
   function saveDraft(val) {
     clearTimeout(state.draftTimer);
+    const conversation_id = conversationId();
+    if (!conversation_id) return;
+    state.pendingDraft = { conversation_id, draft: val };
     state.draftTimer = setTimeout(() => {
-      api("POST", "/api/chat/draft", { draft: val }).catch(() => {});
+      flushDraft().catch(e => toast("Taslak kaydedilemedi. " + e.message, "error"));
     }, 350);
   }
 
@@ -1037,7 +1222,7 @@
     el.innerHTML = providers
       .map(
         (p) =>
-          '<div class="provider-row ' + (p.active ? "active" : "") + '">' +
+          '<div data-config="' + escapeHtml(p.config_id) + '" class="provider-row ' + (p.active ? "active" : "") + '">' +
           '<div><div class="conv-title">' + escapeHtml(p.provider_id) + " / " + escapeHtml(p.model) + (p.active ? ' <span class="pill pill-emerald">Aktif</span>' : "") + "</div>" +
           '<div class="muted-xs">' + escapeHtml(p.endpoint) + " · " + p.context_tokens.toLocaleString("tr-TR") + " ctx</div></div>" +
           '<div class="provider-actions">' +
@@ -1090,6 +1275,7 @@
 
   function resetProviderForm() {
     state.editProviderIndex = null;
+    state.editProviderConfig = null;
     $("provider-form-title").textContent = "Yeni Sağlayıcı Ekle";
     $("btn-reset-provider-form").classList.add("hidden");
     $("opt-cred-keep").disabled = true;
@@ -1191,10 +1377,17 @@
     );
   }
 
+  const narrow = window.matchMedia("(max-width: 820px)");
+  function showPanel(panel, show) {
+    $(panel).classList.toggle("collapsed", !show);
+    $("btn-toggle-" + panel).setAttribute("aria-expanded", String(show));
+    if (panel === "inspector") $("btn-toggle-inspector").classList.toggle("active", show);
+    if (narrow.matches && show) showPanel(panel === "sidebar" ? "inspector" : "sidebar", false);
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
-    $("inspector").classList.remove("collapsed");
-    $("btn-toggle-inspector").classList.add("active");
+    showPanel("inspector", true);
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".inspector-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + tab));
     if (tab === "diff") loadDiffTab();
@@ -1211,7 +1404,10 @@
 
     es.addEventListener("ready", () => {
       $("sse-dot").className = "status-dot connected";
-      $("sse-label").textContent = "Host bağlı (canlı)";
+      $("sse-label").textContent = "Yerel sunucu bağlı";
+      state.disconnected = false;
+      refreshBootstrap(true);
+      if (state.activeTab === "diff") loadDiffTab();
     });
 
     es.addEventListener("delta", (e) => {
@@ -1254,6 +1450,8 @@
     });
 
     es.onerror = () => {
+      state.disconnected = true;
+      $("connection-warning").classList.remove("hidden");
       $("sse-dot").className = "status-dot error";
       $("sse-label").textContent = "Yeniden bağlanıyor...";
     };
@@ -1261,11 +1459,18 @@
 
   // ---- Event Wiring ----
   function bindEvents() {
-    $("btn-toggle-sidebar").onclick = () => $("sidebar").classList.toggle("collapsed");
-    $("btn-toggle-inspector").onclick = () => {
-      const collapsed = $("inspector").classList.toggle("collapsed");
-      $("btn-toggle-inspector").classList.toggle("active", !collapsed);
+    const resetPanels = () => {
+      showPanel("sidebar", !narrow.matches);
+      showPanel("inspector", !narrow.matches);
     };
+    resetPanels();
+    narrow.addEventListener("change", resetPanels);
+    for (const panel of ["sidebar", "inspector"]) {
+      $("btn-toggle-" + panel).onclick = () => showPanel(panel, $(panel).classList.contains("collapsed"));
+    }
+    document.querySelectorAll(".studio-nav button").forEach(btn => {
+      btn.onclick = () => switchTab(btn.dataset.view);
+    });
     $("btn-workspace").onclick = () => openWorkspaceModal();
     $("btn-model-pill").onclick = () => openSettingsModal();
     $("btn-settings").onclick = () => openSettingsModal();
@@ -1292,18 +1497,7 @@
         toast(e.message, "error");
       }
     };
-    $("btn-queue-msg").onclick = async () => {
-      const text = $("composer-input").value.trim();
-      if (!text) return;
-      try {
-        await api("POST", "/api/chat/queue/add", { text });
-        $("composer-input").value = "";
-        autoResizeComposer();
-        toast("Mesaj kuyruğa eklendi.", "success");
-      } catch (e) {
-        toast(e.message, "error");
-      }
-    };
+    $("btn-queue-msg").onclick = () => sendMessage(null, true);
     $("btn-apply-proposal").onclick = () => openApplyModal();
     $("btn-confirm-approval").onclick = async () => {
       const c = state.pendingApproval;
@@ -1329,6 +1523,7 @@
       updateAutocomplete(composer.value);
     };
     composer.onkeydown = (e) => {
+      if (e.isComposing) return;
       if (state.acItems.length && !$("autocomplete-popover").classList.contains("hidden")) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
@@ -1349,6 +1544,7 @@
         }
         if (e.key === "Escape") {
           $("autocomplete-popover").classList.add("hidden");
+          e.stopPropagation();
           return;
         }
       }
@@ -1360,7 +1556,8 @@
 
     // Global keyboard shortcuts
     document.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && ["p", "k"].includes(e.key.toLowerCase())) {
         e.preventDefault();
         openPalette();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -1375,7 +1572,7 @@
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") {
         e.preventDefault();
         $("btn-queue-msg").click();
-      } else if (e.shiftKey && e.key === "Tab") {
+      } else if (e.shiftKey && e.key === "Tab" && e.target === composer) {
         e.preventDefault();
         const cur = Boolean(state.data && state.data.active_conversation && state.data.active_conversation.plan);
         setPlanMode(!cur);
@@ -1383,6 +1580,8 @@
         const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
         if (openModals.length) {
           closeAllModals();
+        } else if (narrow.matches && document.querySelector(".sidebar:not(.collapsed), .inspector:not(.collapsed)")) {
+          resetPanels();
         } else if (state.data && state.data.active_job) {
           $("btn-stop").click();
         }
@@ -1396,7 +1595,12 @@
     $("btn-refresh-diff").onclick = () => loadDiffTab();
     $("btn-refresh-files").onclick = () => loadFilesTab();
     $("btn-refresh-status").onclick = () => refreshBootstrap(true);
-    $("btn-refresh-tasks").onclick = () => refreshBootstrap(true);
+    $("btn-refresh-tasks").onclick = () => refreshBootstrap();
+    $("task-filter").oninput = () => {
+      state.taskLimit = 30;
+      state.taskRequest++;
+      renderTasksTab();
+    };
     $("btn-copy-transcript").onclick = () => copyTranscript();
 
     // Modal close buttons
@@ -1481,6 +1685,7 @@
         input_usd_per_1m: $("f-in-price").value.trim() || undefined,
         output_usd_per_1m: $("f-out-price").value.trim() || undefined,
         edit_index: state.editProviderIndex,
+        config_id: state.editProviderConfig ?? undefined,
         api_consent: $("pref-api-consent").checked,
       };
       try {
@@ -1517,17 +1722,24 @@
     };
 
     $("providers-list").onclick = async (e) => {
+      const config_id = e.target.closest(".provider-row")?.dataset.config;
+      if (!config_id) return;
       const sel = e.target.closest(".prov-select-btn");
       if (sel) {
         const idx = parseInt(sel.dataset.idx, 10);
         try {
-          await api("POST", "/api/settings/provider/select", { index: idx });
+          await api("POST", "/api/settings/provider/select", { index: idx, config_id });
           await refreshBootstrap(true);
           renderProvidersList();
           toast("Aktif model değiştirildi.", "success");
         } catch (err) {
           if (err.kind === "confirm_cross_provider" && confirm(err.message)) {
-            await api("POST", "/api/settings/provider/select", { index: idx, confirm_cross_provider: true });
+            try {
+              await api("POST", "/api/settings/provider/select", { index: idx, config_id, confirm_cross_provider: true });
+            } catch (e) {
+              toast(e.message, "error");
+              return;
+            }
             await refreshBootstrap(true);
             renderProvidersList();
             toast("Aktif model değiştirildi.", "success");
@@ -1541,9 +1753,10 @@
       if (mod) {
         const idx = parseInt(mod.dataset.idx, 10);
         try {
-          const res = await api("POST", "/api/settings/provider/models", { index: idx });
+          const res = await api("POST", "/api/settings/provider/models", { index: idx, config_id });
           state.fetchedModels = res.models || [];
           state.fetchedModelsTargetIndex = idx;
+          state.fetchedModelsConfig = config_id;
           renderFetchedModels("");
           openModal("modal-models");
         } catch (err) {
@@ -1555,8 +1768,9 @@
       if (ed) {
         const idx = parseInt(ed.dataset.idx, 10);
         const p = state.data.providers[idx];
-        if (!p) return;
+        if (p?.config_id !== config_id) return toast("Ayarlar değişti. Listeyi yenile.", "error");
         state.editProviderIndex = idx;
+        state.editProviderConfig = config_id;
         $("provider-form-title").textContent = "Sağlayıcıyı Düzenle: " + p.provider_id;
         $("btn-reset-provider-form").classList.remove("hidden");
         $("opt-cred-keep").disabled = false;
@@ -1578,7 +1792,7 @@
         const idx = parseInt(del.dataset.idx, 10);
         if (!confirm("Bu sağlayıcı yapılandırmasını silmek istiyor musun?")) return;
         try {
-          await api("POST", "/api/settings/provider/remove", { index: idx });
+          await api("POST", "/api/settings/provider/remove", { index: idx, config_id });
           await refreshBootstrap(true);
           renderProvidersList();
           toast("Sağlayıcı silindi.", "success");
@@ -1596,8 +1810,15 @@
       const ctx = row.dataset.ctx;
       const out = row.dataset.out;
       const p = state.data.providers[state.fetchedModelsTargetIndex];
+      if (!p || p.config_id !== state.fetchedModelsConfig) {
+        closeModal("modal-models");
+        return toast("Model listesi değişti. Sağlayıcıyı tekrar seç.", "error");
+      }
       if (p) {
         state.editProviderIndex = state.fetchedModelsTargetIndex;
+        state.editProviderConfig = p.config_id;
+        $("f-in-price").value = "";
+        $("f-out-price").value = "";
         $("opt-cred-keep").disabled = false;
         $("f-provider-id").value = p.provider_id;
         $("f-protocol").value = p.protocol;
@@ -1617,6 +1838,7 @@
       const path = $("f-workspace-path").value.trim();
       if (!path) return;
       try {
+        await flushDraft();
         await api("POST", "/api/workspace/select", { path });
         closeModal("modal-workspace");
         state.currentTreePath = "";
@@ -1635,7 +1857,10 @@
       const item = e.target.closest(".conv-item");
       if (!item) return;
       try {
+        await flushDraft();
         await api("POST", "/api/chat/resume", { id: item.dataset.convId });
+        if (narrow.matches) showPanel("sidebar", false);
+        await refreshBootstrap();
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1657,8 +1882,13 @@
       if (starter) {
         if (starter.dataset.action === "settings") openSettingsModal();
         else if (starter.dataset.action === "workspace") openWorkspaceModal();
+        else if (starter.dataset.action === "plan") {
+          setPlanMode(true);
+          $("composer-input").focus();
+        }
         else if (starter.dataset.prompt) {
           $("composer-input").value = starter.dataset.prompt;
+          saveDraft(starter.dataset.prompt);
           $("composer-input").focus();
           autoResizeComposer();
         }
@@ -1743,8 +1973,18 @@
       const prev = e.target.closest(".undo-preview-btn");
       if (prev) {
         try {
-          state.undoReceiptId = prev.dataset.rid;
-          state.undoPreview = await api("POST", "/api/undo/preview", { receipt_id: prev.dataset.rid });
+          const request = ++state.undoRequest;
+          state.undoPreview = null;
+          renderDiffTab();
+          const reviewed = await api("POST", "/api/undo/preview", {
+            task_id: state.undoChanges.task_id, receipt_id: prev.dataset.rid
+          });
+          if (request !== state.undoRequest) return;
+          if (reviewed.plan.task_id !== state.undoChanges.task_id ||
+              reviewed.plan.request.receipts[0]?.receipt_id !== prev.dataset.rid || !reviewed.review_digest) {
+            throw Error("Geri alma kaydı değişti. Listeyi yenile.");
+          }
+          state.undoPreview = reviewed;
           renderDiffTab();
         } catch (err) {
           toast(err.message, "error");
@@ -1753,22 +1993,18 @@
       }
       if (e.target.id === "btn-confirm-undo" && state.undoPreview) {
         try {
-          const reqObj =
-            (state.undoPreview.plan && state.undoPreview.plan.request) ||
-            state.undoPreview.request;
-          const rid =
-            (reqObj && reqObj.receipts && reqObj.receipts[0] && reqObj.receipts[0].receipt_id) ||
-            state.undoReceiptId ||
-            "";
-          await api("POST", "/api/undo/apply", {
-            receipt_id: rid,
-            digest:
-              state.undoPreview.review_digest ||
-              state.undoPreview.digest ||
-              state.undoPreview.approval_digest,
-          });
+          const review = state.undoPreview;
           state.undoPreview = null;
-          toast("Geri alma uygulandı.", "success");
+          state.undoRequest++;
+          renderDiffTab();
+          const result = await api("POST", "/api/undo/apply", {
+            task_id: review.plan.task_id,
+            receipt_id: review.plan.request.receipts[0].receipt_id,
+            digest: review.review_digest,
+          });
+          if (result.outcome === "PASS") toast("Geri alma doğrulandı.", "success");
+          else toast((result.outcome === "FAIL" ? "Geri alma başarısız. " :
+            "Geri alma sonucu belirsiz. Tekrar denemeden önce dosyaları incele. ") + (result.reason || ""), "error");
           loadDiffTab();
         } catch (err) {
           toast(err.message, "error");
@@ -1777,11 +2013,30 @@
     };
 
     $("tasks-content").onclick = async (e) => {
+      if (e.target.closest(".task-more-btn")) {
+        state.taskLimit += 30;
+        renderTasksTab();
+        return;
+      }
+      const request = ++state.taskRequest;
+      if (e.target.closest(".task-close-btn")) {
+        state.selectedTaskDetail = null;
+        renderTasksTab();
+        return;
+      }
       const insp = e.target.closest(".task-inspect-btn");
       if (insp) {
         try {
-          state.selectedTaskDetail = await api("GET", "/api/tasks/detail?id=" + encodeURIComponent(insp.dataset.id));
+          const detail = await api("GET", "/api/tasks/detail?id=" + encodeURIComponent(insp.dataset.id));
+          if (request !== state.taskRequest) return;
+          state.selectedTaskDetail = detail;
           renderTasksTab();
+          if (!state.selectedTaskDetail) {
+            await refreshBootstrap();
+            toast("Görev değişti. Güncel kaydı tekrar aç.");
+          } else {
+            $("tasks-content").scrollTop = 0;
+          }
         } catch (err) {
           toast(err.message, "error");
         }
@@ -1800,8 +2055,9 @@
       const can = e.target.closest(".task-cancel-btn");
       if (can) {
         try {
-          await api("POST", "/api/execution/cancel", { task_id: can.dataset.id });
-          toast("Görev iptal edildi.", "success");
+          if (!confirm("Bu görev için iptal talebi gönderilsin mi?")) return;
+          const result = await api("POST", "/api/execution/cancel", { task_id: can.dataset.id });
+          toast(result.state === "cancelled" ? "Görev iptal edildi." : "İptal talebi iletildi.");
           refreshBootstrap(true);
         } catch (err) {
           toast(err.message, "error");

@@ -4499,6 +4499,7 @@ mod tests {
         other.provider_id = "economy-fixture".into();
         let other_provider = other.provider_id.clone();
         primary.model_pool.push(crate::settings::PoolModel {
+            temporary_worker: false,
             id: "other".into(),
             settings: other,
         });
@@ -4682,6 +4683,7 @@ mod tests {
             "cli-selected"
         );
         primary.model_pool.push(PoolModel {
+            temporary_worker: false,
             id: "economy".into(),
             settings: cheap,
         });

@@ -206,6 +206,23 @@ async fn gui_security_host_origin_token_and_path_traversal() {
         );
     }
 
+    // Invalid partial selections must not turn into a whole-receipt undo.
+    for hunks in [
+        json!(null),
+        json!({}),
+        json!({"a":[]}),
+        json!({"a":[-1]}),
+        json!({"a":["1"]}),
+    ] {
+        let (status, _) = api_json(
+            &server,
+            "POST",
+            "/api/undo/preview",
+            Some(json!({"task_id":"test","receipt_id":"receipt","hunks":hunks})),
+        )
+        .await;
+        assert_eq!(status, 400);
+    }
     // 7. Normal file readable
     let (status, file) = api_json(&server, "GET", "/api/workspace/file?path=hello.rs", None).await;
     assert_eq!(status, 200);
@@ -357,6 +374,14 @@ async fn gui_end_to_end_provider_chat_streaming_plan_queue_and_redaction() {
 
     let (status, _) = api_json(&server, "POST", "/api/chat/new", Some(json!({}))).await;
     assert_eq!(status, 200);
+    // A delayed write, queue or send from the old tab must never affect the new chat.
+    for path in ["/api/chat/draft", "/api/chat/queue/add", "/api/chat/send"] {
+        let stale = json!({"conversation_id":first_conv_id,"draft":"geç yazı","text":"eski istek"});
+        let (status, _) = api_json(&server, "POST", path, Some(stale)).await;
+        assert_eq!(status, 409, "{path}");
+    }
+    let (_, fresh) = api_json(&server, "GET", "/api/bootstrap", None).await;
+    assert_eq!(fresh["data"]["active_conversation"]["draft"], "");
     let (status, _) = api_json(
         &server,
         "POST",
@@ -473,6 +498,11 @@ async fn fusion_is_explicit_persistent_and_bound_to_the_reviewed_pair() {
         .await;
         assert_eq!(status, 200, "{response}");
         configs.push(response["data"]["config_id"].clone());
+    }
+    for action in ["select", "remove", "models", "probe"] {
+        let route = format!("/api/settings/provider/{action}");
+        let stale = json!({"index":0,"config_id":configs[1]});
+        assert_eq!(api_json(&server, "POST", &route, Some(stale)).await.0, 409);
     }
     let route = "/api/settings/fusion";
     let pair = json!({"planner":configs[1],"worker":configs[0],"confirmed":true});

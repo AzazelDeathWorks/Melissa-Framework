@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Melissa — Agent Workbench</title>
+  <title>Melissa Studio</title>
   <link rel="stylesheet" href="/assets/style.css" />
 </head>
 <body>
@@ -15,7 +15,30 @@
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
         <div class="brand">
-          <span class="brand-dot"></span>
+          <svg width="29" height="28" viewBox="0 0 32 30" aria-hidden="true">
+      <defs>
+        <linearGradient id="m" x2=".9" y2=".8">
+          <stop stop-color="#d6cfff" />
+          <stop offset=".6" stop-color="#9c8fff" />
+          <stop offset="1" stop-color="#7263ed" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M3 25V5L16 20 29 5V25"
+        stroke="url(#m)"
+        fill="none"
+        stroke-width="4.8"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      />
+      <path
+        d="M10 22 16 28 22 22"
+        fill="none"
+        stroke="#b7afff"
+        stroke-width="2.8"
+        stroke-linejoin="round"
+      />
+    </svg>
           <span class="brand-name">Melissa</span>
           <span id="version-pill" class="pill pill-muted">v0.3</span>
         </div>
@@ -66,6 +89,12 @@
           <button id="btn-new-chat" class="btn btn-primary btn-full">
             <span>+ Yeni Konuşma</span>
           </button>
+          <nav class="studio-nav" aria-label="Çalışma alanı">
+            <button data-view="tasks"><span>Görevler</span><span id="task-count"></span></button>
+            <button data-view="files">Proje dosyaları</button>
+            <button data-view="diff">Değişiklikler</button>
+            <button data-view="status">Kaynak kullanımı</button>
+          </nav>
           <input id="thread-filter" class="input input-sm" type="text" placeholder="Konuşmalarda filtrele..." />
         </div>
         <div id="conversation-list" class="conversation-list"></div>
@@ -90,6 +119,7 @@
         </div>
 
         <!-- Setup / Warning Banners -->
+        <div id="connection-warning" class="banner banner-warn hidden" role="status">Bağlantı kesildi. Son alınan veriler gösteriliyor.</div>
         <div id="banner-stack" class="banner-stack"></div>
 
         <!-- Pending Native Question / Scope Card -->
@@ -187,6 +217,7 @@
               <button id="btn-refresh-tasks" class="btn btn-ghost btn-xs">Yenile</button>
             </div>
           </div>
+          <input type="search" aria-label="Görev ara" id="task-filter" class="input input-sm" placeholder="Görev, durum veya kimlik ara" />
           <div id="tasks-content" class="panel-body"></div>
         </section>
       </aside>
@@ -383,7 +414,7 @@
   </div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
   <script src="/assets/app.js"></script>
 </body>

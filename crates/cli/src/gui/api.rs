@@ -406,6 +406,15 @@ async fn get_status(ctx: Arc<SharedGui>) -> Response {
     }))
 }
 
+// Existing CLI-facing clients may omit the field. Studio always sends the
+// conversation id it rendered, including an explicit null before the first chat.
+fn stale_conversation(body: &Value, current: Option<&Conversation>) -> bool {
+    body.get("conversation_id").is_some_and(|id| match current {
+        Some(conv) => id.as_str() != Some(conv.id.as_str()),
+        None => !id.is_null(),
+    })
+}
+
 async fn chat_send(ctx: Arc<SharedGui>, req: Request) -> Response {
     let body = match req.json_body() {
         Ok(v) => v,
@@ -418,6 +427,13 @@ async fn chat_send(ctx: Arc<SharedGui>, req: Request) -> Response {
     let requested_plan = body.get("plan").and_then(|v| v.as_bool());
 
     let mut guard = ctx.state.lock().await;
+    if stale_conversation(&body, guard.conversation.as_ref()) {
+        return Response::error(
+            409,
+            "conflict",
+            "Konuşma değişti. Açık konuşmayı kontrol et.",
+        );
+    }
     let app = match console::open_app(&guard.home) {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
@@ -770,25 +786,41 @@ async fn chat_draft(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let draft = body["draft"].as_str().unwrap_or("").to_owned();
+    let Some(draft) = body["draft"].as_str().map(str::to_owned) else {
+        return Response::error(400, "usage", "Taslak metni gerekli.");
+    };
     let mut guard = ctx.state.lock().await;
+    if stale_conversation(&body, guard.conversation.as_ref()) {
+        return Response::error(
+            409,
+            "conflict",
+            "Konuşma değişti. Açık konuşmayı kontrol et.",
+        );
+    }
     let app = match console::open_app(&guard.home) {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
     };
     let idle = guard.active_job.is_none();
-    if let Some(conv) = guard.conversation.as_mut() {
-        conv.draft = draft.clone();
-        if idle {
-            let _ = conv.save(&app);
-        }
-        let mut prefs = settings::read(&app).unwrap_or_default();
-        if draft.is_empty() {
-            prefs.drafts.remove(&conv.id);
-        } else {
-            prefs.drafts.insert(conv.id.clone(), draft);
-        }
-        let _ = settings::write(&app, &prefs);
+    let Some(conv) = guard.conversation.as_mut() else {
+        return Response::error(409, "conflict", "Açık konuşma yok.");
+    };
+    let mut prefs = match settings::read(&app) {
+        Ok(prefs) => prefs,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    if draft.is_empty() {
+        prefs.drafts.remove(&conv.id);
+    } else {
+        prefs.drafts.insert(conv.id.clone(), draft.clone());
+    }
+    let previous = std::mem::replace(&mut conv.draft, draft);
+    if idle && let Err(e) = conv.save(&app) {
+        conv.draft = previous;
+        return Response::from_cli_error(e);
+    }
+    if let Err(e) = settings::write(&app, &prefs) {
+        return Response::from_cli_error(e);
     }
     Response::ok(json!({ "saved": true }))
 }
@@ -884,6 +916,13 @@ async fn queue_add(ctx: Arc<SharedGui>, req: Request) -> Response {
         return Response::error(400, "usage", "Sıraya eklenecek mesaj boş olamaz.");
     }
     let guard = ctx.state.lock().await;
+    if stale_conversation(&body, guard.conversation.as_ref()) {
+        return Response::error(
+            409,
+            "conflict",
+            "Konuşma değişti. Açık konuşmayı kontrol et.",
+        );
+    }
     let Some(conv) = &guard.conversation else {
         return Response::error(400, "usage", "Etkin konuşma yok.");
     };
@@ -1576,22 +1615,20 @@ fn parse_undo_request(body: &Value) -> Result<crate::continuity::undo::Request> 
         .as_str()
         .ok_or(Error::Usage("receipt_id gerekli."))?
         .to_owned();
-    let mut hunks: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    if let Some(obj) = body.get("hunks").and_then(|v| v.as_object()) {
-        for (k, v) in obj {
-            let mut set = BTreeSet::new();
-            if let Some(arr) = v.as_array() {
-                for item in arr {
-                    if let Some(idx) = item.as_u64() {
-                        set.insert(idx as usize);
-                    }
-                }
+    // Omitting hunks explicitly means "the whole receipt". Never widen a
+    // malformed or empty partial selection to that meaning.
+    let hunks = match body.get("hunks") {
+        None => BTreeMap::new(),
+        Some(value) => {
+            let selection =
+                serde_json::from_value::<BTreeMap<String, BTreeSet<usize>>>(value.clone())
+                    .map_err(|_| Error::Usage("Geçersiz geri alma seçimi."))?;
+            if selection.is_empty() || selection.iter().any(|(p, h)| p.is_empty() || h.is_empty()) {
+                return Err(Error::Usage("Boş geri alma seçimi."));
             }
-            if !set.is_empty() {
-                hunks.insert(k.clone(), set);
-            }
+            selection
         }
-    }
+    };
     Ok(crate::continuity::undo::Request {
         turn_request: None,
         receipts: vec![crate::continuity::undo::Pick { receipt_id, hunks }],
@@ -1887,6 +1924,21 @@ fn parse_protocol(s: &str) -> Result<Protocol> {
     }
 }
 
+fn checked_provider(app: &App, index: usize, body: &Value) -> Result<Settings> {
+    let selected = settings::providers(app)?
+        .into_iter()
+        .nth(index)
+        .ok_or(Error::Conflict(
+            "Sağlayıcı listesi değişti. Ayarları yenile.",
+        ))?;
+    if let Some(expected) = body.get("config_id")
+        && expected.as_str() != Some(selected.digest()?.as_str())
+    {
+        return Err(Error::Conflict("Sağlayıcı ayarı değişti. Ayarları yenile."));
+    }
+    Ok(selected)
+}
+
 async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
     let body = match req.json_body() {
         Ok(v) => v,
@@ -1922,12 +1974,13 @@ async fn provider_save(ctx: Arc<SharedGui>, req: Request) -> Response {
         Err(e) => return Response::from_cli_error(e),
     };
     let cred_mode = body["credential_mode"].as_str().unwrap_or("stored");
-    let existing = body["edit_index"].as_u64().and_then(|idx| {
-        settings::providers(&app)
-            .ok()?
-            .into_iter()
-            .nth(idx as usize)
-    });
+    let existing = match body["edit_index"].as_u64() {
+        Some(idx) => match checked_provider(&app, idx as usize, &body) {
+            Ok(existing) => Some(existing),
+            Err(e) => return Response::from_cli_error(e),
+        },
+        None => None,
+    };
 
     // Selecting a different model on the same connection may reuse its key,
     // but must not carry over pricing, tokenizer or Fusion consent.
@@ -2147,12 +2200,10 @@ async fn configure_fusion(ctx: Arc<SharedGui>, req: Request) -> Response {
         {
             return Err(Error::Conflict("Güncel planlayan modeli açıkça onayla."));
         }
+        planner.model_pool.retain(|entry| !entry.temporary_worker);
         match body.get("worker") {
             Some(Value::Null) => {
                 planner.fusion_worker = None;
-                planner
-                    .model_pool
-                    .retain(|item| item.id != "studio-fusion-worker");
             }
             Some(Value::String(digest)) => {
                 let mut worker = settings::providers(&app)?
@@ -2164,9 +2215,6 @@ async fn configure_fusion(ctx: Arc<SharedGui>, req: Request) -> Response {
                 }
                 worker.model_pool.clear();
                 worker.fusion_worker = None;
-                planner
-                    .model_pool
-                    .retain(|item| item.id != "studio-fusion-worker");
                 let existing = planner.model_pool.iter().find(|item| {
                     item.settings.provider_id == worker.provider_id
                         && item.settings.model == worker.model
@@ -2179,8 +2227,12 @@ async fn configure_fusion(ctx: Arc<SharedGui>, req: Request) -> Response {
                     }
                     existing.id.clone()
                 } else {
-                    let id = "studio-fusion-worker".to_owned();
+                    let id = (0..=planner.model_pool.len())
+                        .map(|n| format!("studio-fusion-worker-{n}"))
+                        .find(|id| !planner.model_pool.iter().any(|item| item.id == *id))
+                        .ok_or(Error::Conflict("Uygulayıcı kimliği ayrılamadı."))?;
                     planner.model_pool.push(crate::settings::PoolModel {
+                        temporary_worker: true,
                         id: id.clone(),
                         settings: worker,
                     });
@@ -2222,12 +2274,9 @@ async fn provider_select(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
     };
-    let providers = match settings::providers(&app) {
-        Ok(p) => p,
+    let selected = match checked_provider(&app, index, &body) {
+        Ok(selected) => selected,
         Err(e) => return Response::from_cli_error(e),
-    };
-    let Some(selected) = providers.get(index).cloned() else {
-        return Response::error(400, "usage", "Sağlayıcı seçimi geçersiz.");
     };
 
     if let Some(conv) = guard.conversation.as_mut() {
@@ -2274,6 +2323,9 @@ async fn provider_remove(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
     };
+    if let Err(e) = checked_provider(&app, index, &body) {
+        return Response::from_cli_error(e);
+    }
     if let Err(e) = settings::remove_provider(&app, index) {
         return Response::from_cli_error(e);
     }
@@ -2293,10 +2345,7 @@ async fn provider_models(ctx: Arc<SharedGui>, req: Request) -> Response {
         Err(e) => return Response::from_cli_error(e),
     };
     let target = if let Some(idx) = body["index"].as_u64().map(|n| n as usize) {
-        settings::providers(&app)
-            .ok()
-            .and_then(|v| v.into_iter().nth(idx))
-            .ok_or(Error::Usage("Sağlayıcı seçimi geçersiz."))
+        checked_provider(&app, idx, &body)
     } else {
         app.settings()
     };
@@ -2322,10 +2371,7 @@ async fn provider_probe(ctx: Arc<SharedGui>, req: Request) -> Response {
         Err(e) => return Response::from_cli_error(e),
     };
     let target = if let Some(idx) = body["index"].as_u64().map(|n| n as usize) {
-        settings::providers(&app)
-            .ok()
-            .and_then(|v| v.into_iter().nth(idx))
-            .ok_or(Error::Usage("Sağlayıcı seçimi geçersiz."))
+        checked_provider(&app, idx, &body)
     } else {
         app.settings()
     };

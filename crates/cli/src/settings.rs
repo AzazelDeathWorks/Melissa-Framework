@@ -47,6 +47,9 @@ pub enum Credential {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolModel {
+    /// Only transient GUI workers are discarded when the pair is unbound.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary_worker: bool,
     pub id: String,
     pub settings: Settings,
 }
@@ -137,6 +140,7 @@ impl Settings {
         for entry in &self.model_pool {
             if !melissa_workflow::plan::identifier(&entry.id)
                 || !ids.insert(&entry.id)
+                || (entry.temporary_worker && self.fusion_worker.as_ref() != Some(&entry.id))
                 || !entry.settings.model_pool.is_empty()
                 || entry.settings.fusion_worker.is_some()
                 || !entry.settings.lab_variant.is_production()
@@ -479,6 +483,7 @@ mod tests {
                 .contains(":lab:true:false")
         );
         settings.model_pool.push(PoolModel {
+            temporary_worker: false,
             id: "lab-test".into(),
             settings: alternative,
         });
