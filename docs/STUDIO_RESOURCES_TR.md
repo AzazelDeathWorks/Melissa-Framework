@@ -63,18 +63,18 @@ Aşağıdaki değerler üç ayrı Linux x86-64 çalıştırmasının ortancasıd
 
 | İş yükü | Ölçüm |
 |---|---:|
-| Proje açık, henüz ajan paneli kullanılmamış servis | 9,7 MiB RSS, 7,6 ms hazır olma süresi |
-| Ajan panelinin liste isteği sonrasında boş kayıt | 10,9 MiB RSS |
-| 24 ajan tanımlanmış, çalışan iş yok | 11,5 MiB RSS, 3 iş parçacığı |
-| 24 kayıtlı ajandan biri 24 MiB dosyada tek arama yapıyor | 14,1 MiB tepe RSS, 43 ms geçen süre, 30 ms CPU |
+| Proje açık, henüz ajan paneli kullanılmamış servis | 10,0 MiB RSS, 7,6 ms hazır olma süresi |
+| Ajan panelinin liste isteği sonrasında boş kayıt | 11,2 MiB RSS |
+| 24 ajan tanımlanmış, çalışan iş yok | 12,1 MiB RSS, 3 iş parçacığı |
+| 24 kayıtlı ajandan biri 24 MiB dosyada tek arama yapıyor | 14,7 MiB tepe RSS, 52 ms geçen süre, 50 ms CPU |
 | Aynı aramada süreç okuma ve yazma sayaçlarının farkı | 51.394.073 bayt okuma, 9.319 bayt yazma |
 | 24 ajan ve bir arama sonucu için şifreli kayıt | 4.802 bayt |
-| 48 MiB proje için şifreli okuma görevi hazırlığı | 16,7 MiB tepe RSS, 589 ms geçen süre, 530 ms CPU |
-| Etkileşimli dosya araması, ikinci sorgu | 37,5 MiB RSS, 17 ms sorgu süresi |
+| 48 MiB proje için şifreli okuma görevi hazırlığı | 16,8 MiB tepe RSS, 602 ms geçen süre, 530 ms CPU |
+| Etkileşimli dosya araması, ikinci sorgu | 37,6 MiB RSS, 21 ms sorgu süresi |
 
 İki saniyelik boşta izleme sırasında 24 ajanlı süreçte CPU sayacında artış görülmedi. Bu aralık 60 saniyelik zamanlayıcı uzlaştırmasını kapsamaz. Üç denemede de doğrudan alt süreç örneği sıfırdı. Çok sayıda kayıt, eş zamanlı model çalıştırma anlamına gelmez. Gerçek model deneyi ayrıdır.
 
-Önceki süreç ölçümüne göre boşta servis 9,0 MiB'den 9,7 MiB'ye, etkileşimli ikinci arama 36,6 MiB'den 37,5 MiB'ye yükseldi. Her ikisi de izlenecek. Tek sorguluk ajan araması ilk geliştirme derlemesinde geçici tam indeks kuruyordu. Aynı 24 MiB veride ortanca tepe RSS 63,5 MiB idi. Bir seferde tek dosya okuyup en iyi beş sonucu saklayan sürümde 36,1 MiB oldu. Geliştirme derlemelerinde yaklaşık %43,2 düşüş ölçüldü. Aynı deneyde başlangıç belleği de değişti. Gözlenen düşüşün tamamı tek etkene bağlanamaz. Bu karşılaştırmada yalnız geliştirme sürümleri birbirleriyle kıyaslandı.
+Önceki ölçümde boşta servis 9,0 MiB, ikinci etkileşimli arama 36,6 MiB kullanıyordu. Her ikisi de izlenecek. Tek sorguluk ajan araması ilk geliştirme derlemesinde geçici tam indeks kuruyordu. Aynı 24 MiB veride ortanca tepe RSS 63,5 MiB idi. Bir seferde tek dosya okuyup en iyi beş sonucu saklayan sürümde 36,1 MiB oldu. Geliştirme derlemelerinde yaklaşık %43,2 düşüş ölçüldü. Aynı deneyde başlangıç belleği de değişti. Gözlenen düşüşün tamamı tek etkene bağlanamaz. Bu karşılaştırmada yalnız geliştirme sürümleri birbirleriyle kıyaslandı.
 
 ### Yerel model ve tarayıcı
 
@@ -82,11 +82,11 @@ Deneme için ayrı bir veri dizini, llama.cpp b13526, iki CPU iş parçacığı,
 
 | Ölçüm | Ortanca |
 |---|---:|
-| İlk soru sonunda Melissa tepe RSS | 15,1 MiB |
-| İlk soru sonunda yerel model sunucusu tepe RSS | 627,4 MiB |
-| İkinci soru sonrasında başsız Chromium süreçleri toplam PSS | 335,6 MiB |
-| İlk model isteğinde geçen süre | 1.059 ms |
-| Model sunucusu hazır olma süresi | 624 ms |
+| İlk soru sonunda Melissa tepe RSS | 15,5 MiB |
+| İlk soru sonunda yerel model sunucusu tepe RSS | 627,3 MiB |
+| İkinci soru sonrasında başsız Chromium süreçleri toplam PSS | 336,1 MiB |
+| İlk model isteğinde geçen süre | 1.132 ms |
+| Model sunucusu hazır olma süresi | 709 ms |
 | İlk sorguda sağlayıcının bildirdiği token | 164 giriş ve 6 çıkış |
 
 RSS bir sürecin bellekteki sayfalarını, PSS paylaşılan sayfaların oransal payını gösterir. Bu farklı zamanlardaki değerler toplanarak bir toplam tepe değeri elde edilemez. Tarayıcı ve model sunucusunun yükü çekirdekten belirgin şekilde büyüktür. Bu deney genel model kalitesini veya diğer uygulamalara göre token üstünlüğünü göstermez. Kaynaklar test projesiyle sınırlıdır.

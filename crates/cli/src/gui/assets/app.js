@@ -1507,6 +1507,10 @@
           && content.contains(document.activeElement);
         notice(operation?.kind==="note"?"Özel not kaydedildi.":"");
         render(preserve);
+        if(operation?.kind==="run") {
+          const receipt=history.querySelector(".agent-receipt");
+          receipt?.scrollIntoView({block:"nearest"});
+        }
       } catch(e) {
         if(issued===generation) notice(e.message,true);
       } finally {

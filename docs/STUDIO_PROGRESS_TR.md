@@ -106,9 +106,9 @@ cargo +1.98.0 test --locked --no-fail-fast -p melissa-local-store -p melissa-cod
 
 ## Kişisel ajanların Linux doğrulaması
 
-- Güncel CLI ve GUI testlerinde 184 başarı ve 42 varsayılan atlama var. Yeni 11 test şifreli durum, yaşam süresi, proje kimliği, işlem çakışması, yanlış model, yetkisiz istek, çıktı sınırı, devir ve kesintiyi kapsıyor.
+- Güncel CLI ve GUI testlerinde 185 başarı ve 42 varsayılan atlama var. Yeni 12 test şifreli durum, yaşam süresi, proje kimliği, işlem çakışması, yanlış model, yetkisiz istek, çıktı sınırı, devir ve kesintiyi kapsıyor.
 - İki ayrı Studio süreciyle aynı zamanlanmış iş tek kez tamamlandı. Terminalin oluşturduğu işin kimliği ve kalan hakları arayüzden okunan değerlerle uyuştu. Tarayıcıya 390 ve 1360 piksel genişlikte bakıldı.
 - Yalnız deneme için kurulan yerel Qwen2.5-Coder-0.5B-Instruct Q4_K_M modeli gerçek dosya içeriğinden bir proje kodu buldu. Dosya adı ve satır numarası Rust aramasından alındı. İzin iptali, yeniden teslim ve özel not ayrımı sınandı. Program kullanıcının ayarlarına kendiliğinden bir model eklemez.
 - Sonuçlar tek bir kaynak sorusuna aittir. Kapsamlı kod değişikliği, yalıtılmış test, otomatik hata düzeltme ve karşılaştırmalı başarı ayrı doğrulama gerektirir. Önceki beş yalıtım testinin bağımlılıkları hâlâ eksik.
 
-- Depo ve dosya sistemi için seçilmiş 59 test geçti. Ayrı kopya grubundaki 11 kontrol, normalde atlanan Chromium kontrolü dahil, tekrar geçti. On tanesi 184 sayısına dahildir. Ajanlı sürümün [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) ayrı tabloda yer alır.
+- Depo ve dosya sistemi için seçilmiş 59 test geçti. Ayrı kopya grubundaki 11 kontrol, normalde atlanan Chromium kontrolü dahil, tekrar geçti. On tanesi 185 sayısına dahildir. Ajanlı sürümün [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) ayrı tabloda yer alır.

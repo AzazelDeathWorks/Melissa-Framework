@@ -313,3 +313,30 @@ async fn symlinks_in_agent_storage_are_refused() {
     assert!(handle(&f.app, &f.root, Request::List {}).await.is_err());
     assert_eq!(fs::read(target).unwrap(), original);
 }
+
+#[tokio::test]
+async fn deleting_the_sender_cannot_renew_the_handoff_allowance() {
+    let f = Fixture::new();
+    f.add("A").await;
+    f.add("B").await;
+    let v = f.add("C").await;
+    let a = &v["agents"][0]["id"];
+    let b = &v["agents"][1]["id"];
+    let c = &v["agents"][2]["id"];
+    let queued = f.edit(&v, search(a, 300)).await.unwrap();
+    let id = &queued["jobs"][0]["id"];
+    let moved = f
+        .edit(&queued, json!({"kind":"handoff","job":id,"target":b}))
+        .await
+        .unwrap();
+    let removed = f
+        .edit(&moved, json!({"kind":"remove","agent":a}))
+        .await
+        .unwrap();
+    assert_eq!(&removed["jobs"][0]["owner"], b);
+    assert!(matches!(
+        f.edit(&removed, json!({"kind":"handoff","job":id,"target":c}))
+            .await,
+        Err(Error::Denied(_))
+    ));
+}

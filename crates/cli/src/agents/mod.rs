@@ -402,11 +402,8 @@ impl Book {
                     return Err(BUSY);
                 }
                 self.jobs.retain(|j| j.owner != agent);
-                for j in &mut self.jobs {
-                    if j.from.as_ref() == Some(&agent) {
-                        j.from = None;
-                    }
-                }
+                // The random predecessor ID belongs to the recipient's receipt.
+                // Erasing it would incorrectly renew its one handoff allowance.
                 self.agents.retain(|a| a.id != agent);
             }
             Operation::Run {

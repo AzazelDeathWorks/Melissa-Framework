@@ -28,10 +28,10 @@ Bir soru için en çok bir model çağrısı denenir. İstek yönlendirmesi ve o
 
 - Geleceğe yalnız tek seferlik yerel arama konabilir. En fazla yedi gün erteleyin. Süreli ajanın sona ermesinden önce çalışabilecek bir zaman seçin.
 - Bir bekleyen iş bir hakkı ayırır. Çalışma başlarken bir hak tüketilir. Başarısız ve kesilmiş işlemler de hak tüketir. Başlamamış arama iptalinde hak serbest kalır. İş başladıktan sonra bu panelde durdurma desteği yoktur.
-- Bekleyen bir arama en fazla bir kez, aynı projedeki geçerli arama iznine ve hakkına sahip başka bir ajana devredilir. Özel notlar, önceki yanıtlar ve model izinleri devredilmez. Devredilen iş artık alıcıya aittir.
+- Bekleyen bir arama en fazla bir kez, aynı projedeki geçerli arama iznine ve hakkına sahip başka bir ajana devredilir. Özel notlar, önceki yanıtlar ve model izinleri devredilmez. Devredilen iş artık alıcıya aittir. Gönderenin rastgele kimliği devir denetimi için işin kaydında kalır.
 - Zamanlayıcı Studio açıkken seçili projeyi izler. Kapalıyken veya farklı bir proje açıkken bekleyen işler proje tekrar açıldığında ele alınır. Başka bir terminaldeki değişikliklerin fark edilmesi bir dakika sürebilir. Projede tek ajan işi yürütülür.
 - Her değişiklik proje kimliği ve güncel revizyona bağlıdır. Bir iş başlatılmadan önce kaydı kalıcılaştırılır. Başka bir süreçte yürütücü kilidi hâlâ tutuluyorsa ikinci deneme reddedilir. Kesintiden sonra kilidi kaybolan iş **Kesildi** olarak işaretlenir. Sonucu belirsiz bir çağrı otomatik tekrarlanmaz.
-- Yerel kullanıcı hesabı ve Melissa veri dizini güven sınırıdır. Ajan verileri klasör yolu ve dosya sistemi kimliğine bağlanır. Klasörün değiştirilmesi eski kişisel hafızayı yeni projeye açmaz. Ekip hafızası ve cihazlar arası eşleme bu sürümde etkin değildir. Tek görev yedeği bu ayrı proje kayıtlarının yedeğini içermez.
+- Yerel kullanıcı hesabı ve Melissa veri dizini güven sınırıdır. Unix sistemlerinde kasa anahtarı yalnız hesap sahibinin erişebildiği 0600 izinli dosyada tutulur. Sistem anahtar zinciri desteği hâlâ açık. Ajan verileri klasör yolu ve dosya sistemi kimliğine bağlanır. Klasörün değiştirilmesi eski kişisel hafızayı yeni projeye açmaz. Ekip hafızası ve cihazlar arası eşleme bu sürümde etkin değildir. Tek görev yedeği bu ayrı proje kayıtlarının yedeğini içermez.
 
 ## Terminal ve API
 
@@ -82,3 +82,7 @@ STUDIO_AGENT_PEAK_KIB=32768 python3 -B tools/studio-tests/agent_resources.py
 Chromium kontrolleri için `tools/studio-tests` altındaki kilitli Playwright bağımlılığını ve tarayıcıyı kurun. `CHROMIUM` değişkenine yerel çalıştırılabilir dosyayı verin. Ardından depo kökünde `node tools/studio-tests/agents.cjs` çalıştırın.
 
 Gerçek model deneyi Linux, Python 3.12, yerel llama-server ve GGUF modeli gerektirir. Test araçları otomatik model indirmez. `LLAMA_SERVER` ve `LOCAL_GGUF` dosya yollarını verin. `STUDIO_AGENT_BROWSER=1 python3 -B tools/studio-tests/local_model.py` yalıtılmış bir deneme profilinde önce API üzerinden sonra tarayıcıdan yerel sunucuya soru sorar. `sh tools/studio-tests/trace_local.sh` ayrıca strace gerektirir. Bu deneme tarayıcıyı başlatmadan gözlenen IP hedeflerini raporlar. Ekran görüntülerini yalnız deneme klasörüne kaydetmek için `STUDIO_SHOTS` belirleyin.
+
+## Linux geliştirme paketini hazırlama
+
+Depo kökünden derleme yaptıktan sonra `bash tools/studio-tests/package_linux.sh hedef-klasor` komutunu çalıştırın. `MELISSA_BIN` belirtilmediğinde `target/release/melissa` kullanılır. Araç, belge listesini ve yürütülebilir dosyayı SHA-256 ile denetler. Var olan arşivin üzerine yazmaz. Aynı girdiler, aynı sürüm kimliği ve aynı zaman bilgisi sabitlenerek paketleme tekrarlanabilir. Kaynak ZIP dosyasından çalışırken `MELISSA_SOURCE_REVISION` ve `SOURCE_DATE_EPOCH` değerlerini ayrıca belirleyebilirsiniz. Dağıtım imzası ve farklı makinelerde aynı ikili dosyayı üreten derleme ayrı kabul koşullarıdır.
