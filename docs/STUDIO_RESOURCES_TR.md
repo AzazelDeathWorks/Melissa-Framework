@@ -114,3 +114,11 @@ Arşiv kapandıktan sonraki RSS yalnız arşivde %46,4, arşiv ve kod birlikte a
 Ayrı başlangıç denemesinde üç çalıştırmanın ortancası 9,494 ms, iki saniye sonraki RSS 10,1 MiB, iş parçacığı sayısı 3. 48 MiB dosyalı görev hazırlığında tepe RSS 17,2 MiB. Arşiv ve kod bir aradayken test sınırları kapattıktan sonra 22 MiB ve yeniden açma dahil tepe 48 MiB. Bunlar bu sabit yük için geri gidiş denetimidir. Her cihazda genel üst sınır taahhüdü yoktur.
 
 [Komutlar ve kapsam](STUDIO_LIBRARY_TR.md). Ham günlüklerde ilk derleme için 1–3, son derleme için 10–12 numaralı kayıtlar ve ikili dosyaların SHA-256 özetleri bulunur. p95, her turdaki 240 sıcak sorgunun yüzde 95 değerlerinin ortancasıdır. Benzetim verileri anlam modeli veya bağımsız kullanıcı sorgularındaki başarıyı kanıtlamaz.
+
+## Anlam araması içeren sürüm · Linux x86-64
+
+Aynı komutlarla üç hizmet başlangıcının ortancası 10,94 ms ve iki saniye sonraki RSS 10,2 MiB oldu. Servis üç iş parçacığı kullandı. İki saniyelik boşta işlemci süresi ortancası 10 ms. Önceki ölçüm 0 ms idi. Çekirdek saatinin tek adımı 10 ms. 48 MiB görev hazırlığı için ortanca tepe RSS 17,6 MiB.
+
+Önceki 100.000 parça ve 24 MiB proje deneyi bu çalıştırılabilir dosyada bir kez daha geçti. Model çağrısı olmadan 200 hedef alıntı doğrulandı. Cevapsız 40 sorgu boş döndü. Sıcak arama p95 değeri 1,72 ms, tepe bellek 33,0 MiB ve kapattıktan iki saniye sonraki RSS 17,4 MiB oldu. Bunlar tek bir regresyon denemesidir.
+
+[Anlam araması ölçümünde](STUDIO_SEMANTIC_TR.md) aynı anda yalnız bir yerel model çalıştı. Soğuk sorguda model sunucusu zaten hazırdı. Studio ve model ayrı süreçler olarak izlendi. BGE-M3 ile ikinci gruptaki 32 sorgu ve alıntı doğrulamaları boyunca Melissa 110 ms, model sunucusu yaklaşık 12,4 saniye CPU harcadı. Ölçüm dışındaki hassasiyet karşılaştırması ek model çağrıları yapar. Ağ denetimi için BGE-M3 deneyi strace ile ayrıca tekrarlandı. Test uygulaması, model ve Melissa süreçlerinde yalnızca 127.0.0.1 ve ::1 adresleri görüldü. Belge indirme ayrı bir sınamadır.

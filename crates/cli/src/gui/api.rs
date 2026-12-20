@@ -65,7 +65,11 @@ pub(crate) async fn handle(ctx: Arc<SharedGui>, req: Request) -> Response {
         ("POST", "/api/agents") => agents(ctx, req).await,
         ("POST", "/api/library") => library(ctx, req).await,
         ("POST", "/api/library/release") => {
-            let cache = ctx.state.lock().await.library.clone();
+            let cache = {
+                let guard = ctx.state.lock().await;
+                guard.library_cancel.send_replace(());
+                guard.library.clone()
+            };
             let released = tokio::task::spawn_blocking(move || {
                 if let Ok(mut index) = cache.lock() {
                     index.clear();
@@ -924,6 +928,7 @@ async fn chat_resume(ctx: Arc<SharedGui>, req: Request) -> Response {
     }
     if loaded.workspace != guard.workspace {
         guard.search = Arc::default();
+        guard.library_cancel.send_replace(());
         guard.library = Arc::default();
         guard.workspace = loaded.workspace.clone();
     }
@@ -1912,6 +1917,7 @@ async fn workspace_select(ctx: Arc<SharedGui>, req: Request) -> Response {
     if guard.workspace.as_deref() != Some(abs.as_path()) {
         // A conversation and its drafts belong to the original project.
         guard.search = Arc::default();
+        guard.library_cancel.send_replace(());
         guard.library = Arc::default();
         guard.notices.clear();
         guard.conversation = super::initial_conversation(&app, Some(&abs));
@@ -2130,7 +2136,7 @@ async fn settings_consent(ctx: Arc<SharedGui>, req: Request) -> Response {
         Ok(v) => v,
         Err(r) => return r,
     };
-    let guard = ctx.state.lock().await;
+    let mut guard = ctx.state.lock().await;
     let app = match console::open_app(&guard.home) {
         Ok(a) => a,
         Err(e) => return Response::from_cli_error(e),
@@ -2151,6 +2157,10 @@ async fn settings_consent(ctx: Arc<SharedGui>, req: Request) -> Response {
     }
     if let Err(e) = settings::write(&app, &prefs) {
         return Response::from_cli_error(e);
+    }
+    if !prefs.api_consent {
+        guard.library_cancel.send_replace(());
+        guard.library = Arc::default();
     }
     drop(guard);
     ctx.emit("state_changed", json!({ "reason": "preferences_updated" }));
@@ -2669,6 +2679,95 @@ async fn get_task_detail(ctx: Arc<SharedGui>, req: Request) -> Response {
     }))
 }
 
+async fn agents(ctx: Arc<SharedGui>, req: Request) -> Response {
+    let request = match crate::agents::parse(&req.body) {
+        Ok(r) => r,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let changed = matches!(request, crate::agents::Request::Change { .. });
+    let (home, root, identity) = {
+        let state = ctx.state.lock().await;
+        let Some(root) = state.workspace.clone() else {
+            return Response::error(400, "usage", "Önce bir proje aç.");
+        };
+        (state.home.clone(), root, state.search.clone())
+    };
+    let app = match App::open(&home) {
+        Ok(a) => a,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let result = crate::agents::handle(&app, &root, request).await;
+    if !Arc::ptr_eq(&ctx.state.lock().await.search, &identity) {
+        return Response::error(409, "conflict", "Proje değişti. Ajanları yeniden aç.");
+    }
+    match result {
+        Ok(view) => {
+            if changed {
+                ctx.agent_wake.notify_one();
+                ctx.emit("agents_changed", json!({}));
+            }
+            Response::ok(view)
+        }
+        Err(e) => Response::from_cli_error(e),
+    }
+}
+
+async fn library(ctx: Arc<SharedGui>, req: Request) -> Response {
+    use crate::library::{self, Operation, Request as Command};
+    let command = match library::parse(&req.body) {
+        Ok(command) => command,
+        Err(e) => return Response::from_cli_error(e),
+    };
+    let changed = matches!(
+        command,
+        Command::Use {
+            operation: Operation::Remove { .. }
+                | Operation::Import { .. }
+                | Operation::Fetch { .. },
+            ..
+        }
+    );
+    let hybrid = matches!(
+        &command,
+        Command::Use {
+            operation: Operation::Hybrid { .. },
+            ..
+        }
+    );
+    let (home, root, cache, mut cancelled) = {
+        let state = ctx.state.lock().await;
+        let Some(root) = state.workspace.clone() else {
+            return Response::error(400, "usage", "Önce bir proje aç.");
+        };
+        (
+            state.home.clone(),
+            root,
+            state.library.clone(),
+            state.library_cancel.subscribe(),
+        )
+    };
+    let mut shutdown = ctx.shutdown.subscribe();
+    let result = tokio::select! {
+        biased;
+        _=cancelled.changed(), if hybrid => return Response::error(409,"conflict","Anlam araması durduruldu."),
+        _=shutdown.changed(), if hybrid => return Response::error(409,"conflict","Studio kapatılıyor."),
+        result=library::handle(home, root.clone(), cache.clone(), command)=>result,
+    };
+    if changed {
+        ctx.emit("library_changed", json!({}));
+    }
+    if !Arc::ptr_eq(&ctx.state.lock().await.library, &cache) {
+        return Response::error(409, "conflict", "Arşiv kapandı veya proje değişti.");
+    }
+    match result {
+        Ok(mut value) => {
+            value["workspace"] = json!(root);
+            Response::ok(value)
+        }
+        Err(e) => Response::from_cli_error(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2740,76 +2839,5 @@ mod tests {
         assert!(prepare_once(&app, &mut restored, never).is_err());
         assert_eq!(app.show(id).unwrap()["approval"]["pending"], true);
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "ilk sürüm");
-    }
-}
-
-async fn agents(ctx: Arc<SharedGui>, req: Request) -> Response {
-    let request = match crate::agents::parse(&req.body) {
-        Ok(r) => r,
-        Err(e) => return Response::from_cli_error(e),
-    };
-    let changed = matches!(request, crate::agents::Request::Change { .. });
-    let (home, root, identity) = {
-        let state = ctx.state.lock().await;
-        let Some(root) = state.workspace.clone() else {
-            return Response::error(400, "usage", "Önce bir proje aç.");
-        };
-        (state.home.clone(), root, state.search.clone())
-    };
-    let app = match App::open(&home) {
-        Ok(a) => a,
-        Err(e) => return Response::from_cli_error(e),
-    };
-    let result = crate::agents::handle(&app, &root, request).await;
-    if !Arc::ptr_eq(&ctx.state.lock().await.search, &identity) {
-        return Response::error(409, "conflict", "Proje değişti. Ajanları yeniden aç.");
-    }
-    match result {
-        Ok(view) => {
-            if changed {
-                ctx.agent_wake.notify_one();
-                ctx.emit("agents_changed", json!({}));
-            }
-            Response::ok(view)
-        }
-        Err(e) => Response::from_cli_error(e),
-    }
-}
-
-async fn library(ctx: Arc<SharedGui>, req: Request) -> Response {
-    use crate::library::{self, Operation, Request as Command};
-    let command = match library::parse(&req.body) {
-        Ok(command) => command,
-        Err(e) => return Response::from_cli_error(e),
-    };
-    let changed = matches!(
-        command,
-        Command::Use {
-            operation: Operation::Remove { .. }
-                | Operation::Import { .. }
-                | Operation::Fetch { .. },
-            ..
-        }
-    );
-    let (home, root, cache) = {
-        let state = ctx.state.lock().await;
-        let Some(root) = state.workspace.clone() else {
-            return Response::error(400, "usage", "Önce bir proje aç.");
-        };
-        (state.home.clone(), root, state.library.clone())
-    };
-    let result = library::handle(home, root.clone(), cache.clone(), command).await;
-    if changed {
-        ctx.emit("library_changed", json!({}));
-    }
-    if !Arc::ptr_eq(&ctx.state.lock().await.library, &cache) {
-        return Response::error(409, "conflict", "Arşiv kapandı veya proje değişti.");
-    }
-    match result {
-        Ok(mut value) => {
-            value["workspace"] = json!(root);
-            Response::ok(value)
-        }
-        Err(e) => Response::from_cli_error(e),
     }
 }

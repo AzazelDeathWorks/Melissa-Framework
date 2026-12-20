@@ -247,6 +247,7 @@
     <div class="modal-header">
       <div><h3 id="library-title">Kaynak arşivi</h3><div id="library-path" class="muted-xs"></div></div>
       <div class="agent-actions">
+        <button id="library-cancel" class="btn btn-danger btn-sm" hidden>Durdur</button>
         <button id="library-refresh" class="btn btn-ghost btn-sm" title="Yalnızca bu cihazdaki listeyi yeniler">Yenile</button>
         <button id="library-close" class="icon-btn" aria-label="Arşivi kapat">✕</button>
       </div>
@@ -261,7 +262,27 @@
         <form id="library-search" role="search">
           <input id="library-query" aria-label="Arşivde ara" class="input" type="search" autocomplete="off" required maxlength="320" placeholder="Terim, hata kodu veya sürüm ara">
           <button id="library-submit" class="btn btn-primary">Ara</button>
-          <label class="agent-check"><input id="library-code" type="checkbox">Proje dosyalarında da ara</label>
+          <div class="library-choices">
+            <label class="agent-check"><input id="library-code" type="checkbox">Proje dosyalarında da ara</label>
+            <label class="agent-check"><input id="library-dense" type="checkbox">Anlam araması ekle</label>
+          </div>
+          <fieldset id="library-embedding" disabled hidden>
+            <legend>Yerel anlam modeli</legend>
+            <p>Yalnız güvendiğin bir yerel sunucu kullan. Bu seçim sohbet modelini değiştirmez.</p>
+            <div class="agent-pair">
+              <label>Model biçimi<select class="input" id="library-format" required>
+                <option value="">Biçim seç</option><option value="qwen3">Qwen3 Embedding</option><option value="bge_m3">BGE-M3</option>
+              </select></label>
+              <label>Model kimliği<input class="input" id="library-model" required autocomplete="off" maxlength="128" placeholder="Sunucudaki tam isim"></label>
+              <label>127.0.0.1 bağlantı noktası<input id="library-port" type="number" min="1024" max="65535" class="input" required placeholder="8081"></label>
+              <label>En düşük benzerlik<input id="library-cutoff" class="input" type="number" min="0.1" max="1" step="0.001" value="0.50" required></label>
+            </div>
+            <div class="agent-between"><strong>Aranacak belgeler</strong><span class="muted-xs" id="library-budget"></span></div>
+            <div id="library-scope"></div>
+            <p>En çok 16 belge, 128 KiB ve 512 parça. Proje dosyalarında yalnız sözcük araması yapılır.</p>
+            <label class="agent-check"><input id="library-trust" type="checkbox" required><span id="library-grant"></span></label>
+            <button id="library-run-hybrid" class="btn btn-primary">Seçilen belgelerde ara</button>
+          </fieldset>
         </form>
         <div id="library-alert" role="status"></div>
         <div id="library-content"></div>

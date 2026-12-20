@@ -1544,10 +1544,61 @@
     const main=$("library-main"), content=$("library-content"), input=$("library-query");
     const search=$("library-search"), alert=$("library-alert"), esc=escapeHtml;
     let view, busy=false, pending=false, generation=0;
+    const dense=$("library-dense"), scope=$("library-scope"), trust=$("library-trust");
+    const options=$("library-embedding"), cancel=$("library-cancel");
+    function selection() {
+      return [...scope.querySelectorAll("input:checked")].map(el=>el.value);
+    }
+    function updateScope() {
+      trust.checked=false;
+      options.disabled=options.hidden=!dense.checked;
+      $("library-submit").hidden=dense.checked;
+      if(!dense.checked)return;
+      const ids=new Set(selection());
+      let bytes=0,parts=0;
+      for(const item of view?.sources||[]) {
+        if(ids.has(item.id)){bytes+=item.size;parts+=item.passages;}
+      }
+      $("library-budget").textContent=ids.size+" belge · "+formatBytes(bytes)+" · "+parts+" parça";
+      const model=$("library-model").value.trim(),port=$("library-port").value;
+      $("library-grant").textContent="Bu sorguyu ve seçtiğim metinleri 127.0.0.1:"+(port||"…")+
+        " adresindeki "+(model||"seçili")+" modeline göndermeyi onaylıyorum.";
+      const over=ids.size===0||ids.size>16||parts>512||bytes>131072;
+      trust.disabled=over;
+      $("library-run-hybrid").disabled=over;
+    }
+    function resetMode() {
+      dense.checked=false;
+      updateScope();
+      cancel.hidden=true;
+      $("library-refresh").hidden=false;
+    }
+    search.oninput=e=>{if(e.target!==trust)updateScope();};
+    $("library-format").onchange=()=>{
+      // Only suggest a threshold after the user selects the format.
+      $("library-cutoff").value=$("library-format").value==="qwen3"?"0.30":"0.50";
+      updateScope();
+    };
+    dense.onchange=()=>{
+      content.replaceChildren();
+      notice();
+      if(dense.checked && !state.data?.preferences?.api_consent){
+        notice("Anlam araması için Ayarlar bölümündeki API Kullanım Onayı gerekli.",true);
+      } else if(!dense.checked)home();
+    };
+    cancel.onclick=async()=>{
+      cancel.disabled=true;
+      const issued=generation;
+      try {
+        await api("POST","/api/library/release",{});
+      } catch(e) {
+        if(panel.open&&issued===generation)notice(e.message,true);
+      } finally {cancel.disabled=false;}
+    };
     function notice(msg="", problem=false) {
       alert.classList.toggle("problem",problem);
       alert.textContent=msg;
-      if(problem)main.scrollTop=0;
+      if(problem)alert.scrollIntoView({block:"nearest"});
     }
     function clear() {
       ++generation;
@@ -1557,6 +1608,8 @@
       list.replaceChildren();
       $("library-count").textContent=$("library-path").textContent="";
       search.reset();
+      scope.replaceChildren();
+      resetMode();
       search.hidden=false;
       notice();
     }
@@ -1565,7 +1618,10 @@
       main.scrollTop=0;
     }
     function paint() {
+      resetMode();
       list.replaceChildren();
+      scope.replaceChildren();
+      if(!view.sources.length)scope.textContent="Önce arşive bir kaynak ekle.";
       for(const item of view.sources) {
         const btn=document.createElement("button");
         btn.className="agent-choice";
@@ -1575,6 +1631,12 @@
           <strong>${esc(item.title)}</strong><small>${esc(item.version || "Yerel kopya")} · ${formatBytes(item.size)}</small>`;
         btn.onclick=()=>read(item,0);
         list.append(btn);
+        const label=document.createElement("label"), check=document.createElement("input");
+        label.className="agent-check";
+        check.type="checkbox";
+        check.value=item.id;
+        label.append(check,document.createTextNode(item.title+" · "+(item.version||"Yerel kopya")+" · "+formatBytes(item.size)));
+        scope.append(label);
       }
       $("library-count").textContent=`${view.sources.length} / ${view.max_sources} kaynak · ${formatBytes(view.bytes)} / ${formatBytes(view.max_bytes)}`;
     }
@@ -1587,7 +1649,7 @@
         <h3>${ready?"Kaynağına kadar izle":"İlk kaynağını ekle"}</h3>
         <p>${ready?"Türkçe veya İngilizce ara. Bir sonucu seçtiğinde kaydedilen sürümü ve alıntının geçtiği satırı görebilirsin.":
           "Bir dosya seç, bir metin yapıştır veya izin vererek bir belge indir. Her proje kendi arşivini kullanır."}</p>
-        <p>Sorgular bu cihazda kalır. Arama model veya internet kullanmaz.</p>
+        <p>Varsayılan arama bu cihazda, model ve internet kullanmadan çalışır.</p>
         <button id="library-start" class="btn btn-secondary">${ready?"Bir kaynak daha ekle":"Kaynak ekle"}</button>
         </section>`;
       $("library-start").onclick=()=>edit();
@@ -1595,6 +1657,7 @@
     function edit(web=false, previous=null) {
       notice();
       select(previous?.id);
+      resetMode();
       search.hidden=true;
       content.innerHTML=`<div class="agent-between"><h3>${previous?"Kaynağı güncelle":"Kaynak ekle"}</h3>
           <button class="btn btn-ghost btn-xs" id="library-back">Vazgeç</button></div>
@@ -1669,6 +1732,7 @@
       run({kind:"open",id:source.id,digest:source.digest,offset});
     }
     function renderSourcePage({source:s,text,line,next,offset}) {
+      resetMode();
       search.hidden=false;
       select(s.id);
       content.innerHTML=`<h3>${esc(s.title)}</h3>
@@ -1695,13 +1759,26 @@
       select(null);
       content.innerHTML=`<div class="agent-between"><h3>Arşivde ${data.hits.length} sonuç</h3>
         <span class="muted-xs">${data.passages.toLocaleString("tr-TR")} parça</span></div>`;
-      if(!data.hits.length)content.insertAdjacentHTML("beforeend","<p>Arşivde eşleşme bulunamadı.</p>");
+      if(data.embedding){
+        const e=data.embedding, summary=document.createElement("p");
+        summary.className="library-summary";
+        summary.textContent=e.model+" · "+e.sources+" belge · "+e.input_tokens+" girdi tokenı · "+
+          (e.cached?"Bellekteki dizin kullanıldı":"Vektörler hazırlandı")+" · "+formatBytes(e.vector_bytes);
+        content.append(summary);
+      }
+      if(!data.hits.length)content.insertAdjacentHTML("beforeend",data.embedding?
+        "<p>Seçilen belgelerde terim eşleşmesi veya eşiği geçen bir alıntı bulunamadı.</p>":
+        "<p>Arşivde eşleşme bulunamadı.</p>");
       for(const hit of data.hits) {
         const card=document.createElement("button");
         card.className="agent-source library-hit";
+        let match=hit.direct?"Terim eşleşmesi":"Sözlük eşleşmesi";
+        if(hit.similarity_milli!=null) {
+          match=(hit.lexical?"Karma eşleşme":"Anlam eşleşmesi")+" · Benzerlik "+(hit.similarity_milli/1000).toFixed(3);
+        }
         card.innerHTML=`<strong>${esc(hit.title)}${hit.version?" · "+esc(hit.version):""}</strong>
           <code>${esc(hit.excerpt)}</code>
-          <span>Satır ${hit.line} · ${hit.direct?"Terim eşleşmesi":"Sözlük eşleşmesi"} · ${hit.url?esc(hit.url):"Yerel kopya"}</span>`;
+          <span>Satır ${hit.line} · ${esc(match)} · ${hit.url?esc(hit.url):"Yerel kopya"}</span>`;
         card.onclick=()=>read(hit,hit.offset);
         content.append(card);
       }
@@ -1730,7 +1807,13 @@
       busy=true;
       if(!automatic){
         grid.inert=true;
-        notice(kind==="fetch"?"Web belgesi alınıyor…":kind==="search"?"Yerel dizin aranıyor…":"");
+        cancel.hidden=kind!=="hybrid";
+        $("library-refresh").hidden=kind==="hybrid";
+        if(kind==="hybrid"){
+          content.replaceChildren();
+          notice("Seçtiğin yerel model belgeleri karşılaştırıyor…");
+          alert.scrollIntoView({block:"nearest"});
+        } else notice(kind==="fetch"?"Web belgesi alınıyor…":kind==="search"?"Yerel dizin aranıyor…":"");
       }
       try {
         if(kind==="code") {
@@ -1748,7 +1831,7 @@
           toast("Proje değişti. Arşivi yeniden aç.","error");
           return;
         }
-        if(kind==="search") {
+        if(kind==="search"||kind==="hybrid") {
           let files=null;
           if($("library-code").checked) {
             try {
@@ -1759,6 +1842,7 @@
           }
           if(active()) {
             if(!alert.classList.contains("problem"))notice();
+            if(kind==="hybrid")resetMode();
             results(data,files);
           }
         } else if(kind==="open") {
@@ -1782,13 +1866,15 @@
         }
       } catch(e) {
         if(active()){
-          if(kind==="open" || kind==="code" || kind==="search")content.replaceChildren();
+          if(kind==="open" || kind==="code" || kind==="search" || kind==="hybrid")content.replaceChildren();
           notice(e.message,true);
           if(!automatic && (kind==="fetch" || e.status===409))pending=true;
         }
       } finally {
         if(issued===generation) {
           busy=grid.inert=false;
+          cancel.hidden=true;
+          $("library-refresh").hidden=false;
           if(!automatic && !search.hidden && panel.open)input.focus({preventScroll:true});
           if(pending){pending=false;run(null,true);}
         }
@@ -1796,7 +1882,16 @@
     }
     search.onsubmit=e=>{
       e.preventDefault();
-      if(view && input.value.trim())run({kind:"search",query:input.value.trim()});
+      const query=input.value.trim();
+      if(!view||busy||!query)return;
+      if(!dense.checked)return run({kind:"search",query});
+      if(!trust.checked||trust.disabled)return;
+      trust.checked=false;
+      run({kind:"hybrid",query,embedding:{
+        sources:selection(),model:$("library-model").value.trim(),port:Number($("library-port").value),
+        format:$("library-format").value,allow_local:true,
+        min_similarity_milli:Math.round(Number($("library-cutoff").value)*1000)
+      }});
     };
     $("library-add").onclick=()=>{if(view && !busy)edit();};
     $("library-close").onclick=()=>panel.close();

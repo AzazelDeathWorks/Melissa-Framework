@@ -11,7 +11,7 @@
 
 ## Web erişimi
 
-Arama ve listeyi yenileme işlemleri internete bağlanmaz. **Kaynak ekle → Web belgesi** tek bir belge için ayrı bir ağ izni ister. Arşivleme hakkına sahip olduğunuz belgeleri seçin. İzin kutusu adres değişince ve her denemede sıfırlanır. **Web kopyasını güncelle** aynı adres için yeniden izin ister. Pencereyi kapatmak gönderilmiş bir isteği iptal etmez.
+Varsayılan arama ve listeyi yenileme işlemleri internete bağlanmaz. [Anlam araması](STUDIO_SEMANTIC_TR.md) ayrıca izin verildiğinde seçili yerel sunucuyu kullanır. **Kaynak ekle → Web belgesi** tek bir belge için ayrı bir ağ izni ister. Arşivleme hakkına sahip olduğunuz belgeleri seçin. İzin kutusu adres değişince ve her denemede sıfırlanır. **Web kopyasını güncelle** aynı adres için yeniden izin ister. Pencereyi kapatmak gönderilmiş bir isteği iptal etmez.
 
 | Desteklenen sunucu | Bu sürümde izin verilen sayfa yolları |
 | --- | --- |
@@ -27,7 +27,7 @@ Bir robots.txt yasağı, doğrulanamayan cevap veya ağ kesintisinde önceki bel
 
 - Dizin, proje kimliğine bağlıdır. Başlıklar ve gövdeler Melissa veri dizininde aynı yerel saklama anahtarıyla ayrı ayrı doğrulanarak şifrelenir. Bu anahtara ve dosyalara erişebilen bir yerel hesap kopyaları okuyabilir. Disk şifrelemesi ve hesap güvenliği önemlidir.
 - Katalog ve kaynak kimliği eşleşmeden kayıt açılmaz. Güncelleme öncesi sürüm denetlenir. Yeni gövde tamamlandıktan sonra katalog değiştirilir. Eski gövde silinememişse arayüz uyarır. Sonraki değişiklikte doğrulanmış, artık kullanılmayan gövdeyi temizleme tekrar denenir. Bu işlem adli düzeyde güvenli disk silme garantisi vermez.
-- HTML içerik düz metin olarak okunur. Betik ve sayfa varlıkları yürütülmez. Sonuçlar otomatik olarak ajana, sohbet geçmişine veya modele eklenmez. Şu an arama için hesap ya da API anahtarı gerekmez.
+- HTML içerik düz metin olarak okunur. Betik ve sayfa varlıkları yürütülmez. Sonuçlar otomatik olarak ajana, sohbet geçmişine veya modele eklenmez. Varsayılan arama için hesap ya da API anahtarı gerekmez.
 - En fazla 256 kaynak, kaynak başına 512 KiB metin, toplam 32 MiB ve 120.000 metin parçası desteklenir. Parçalar en fazla 2.048 bayttır. Çok uzun bir satırın parça sınırına denk gelen tek terim kaçabilir. Arama önizlemesi 320 karakter, okuma penceresi 4.096 baytla sınırlıdır.
 - Rust servisi ilk sorguda bellekte SQLite FTS5 dizini oluşturur. Dizin gövde kopyası tutmaz. Eşleşen metin şifreli kaynaktan yeniden açılır. BM25 ile tam terim ve sınırlı Türkçe–İngilizce sözlük sıralamaları birleştirilir. Numaralı sürüm ve hata kodlarında noktalama korunur. Arama 12 terim ve 320 bayt, isteğe bağlı proje taraması 8 terim ve 256 bayt kabul eder.
 - Sonuç listesi en çok 10 arşiv ve 40 proje eşleşmesi gösterir. Proje taraması o istek için dosyaları tek tek işler. Bağımsız **Proje dosyaları** sekmesinin kendi dizini vardır.
@@ -62,4 +62,4 @@ CHROMIUM=/usr/bin/chromium node tools/studio-tests/library.cjs
 
 Tarayıcı testinden önce `npm ci --prefix tools/studio-tests --ignore-scripts` ile sabit Playwright sürümünü kurun. Adres denetimi strace gerektirir. **İsteğe bağlı çevrimiçi deneme** için `STUDIO_FETCH_RUST_BOOK=1 python3 -B tools/studio-tests/library_web.py` komutu yukarıdaki Rust belgesini alır, bir kez günceller ve 12 yerel sorgu dener. Site değiştikçe sonuçlar değişebilir.
 
-Anlamsal gömme modeli, otomatik yazım düzeltmesi, PDF, ZIM, OCR, RSS, ekip arşivi, arşiv yedeğini başka cihaza taşıma ve kaynaklardan yerel cevap üretimi henüz bu akışta yok. [Doğrulama kaydı](STUDIO_PROGRESS_TR.md) ve [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) kapsamı açıklar.
+Otomatik yazım düzeltmesi, PDF, ZIM, OCR, RSS, ekip arşivi, arşiv yedeğini başka cihaza taşıma ve kaynaklardan yerel cevap üretimi henüz bu akışta yok. [Doğrulama kaydı](STUDIO_PROGRESS_TR.md) ve [kaynak ölçümleri](STUDIO_RESOURCES_TR.md) kapsamı açıklar.

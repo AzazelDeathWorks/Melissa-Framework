@@ -1215,7 +1215,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
 #library-list .agent-avatar { font:600 11px var(--font-mono); }
 #library-panel [hidden] { display:none; }
 #library-search { margin:0 0 20px; grid-template-columns:minmax(0,1fr) auto; gap:10px; }
-#library-search label { grid-column:1/-1; font-size:12px; color:var(--text-secondary); }
+#library-search label { font-size:12px; color:var(--text-secondary); }
 #library-content { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
 #library-content h3 { font-size:18px; }
 #library-content p { font-size:13px; }
@@ -1240,4 +1240,18 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #c2baff; outlin
 @media(max-width:670px) {
   #library-panel footer { font-size:11px; padding:10px 12px; }
   #library-panel #library-submit { width:auto; padding-inline:14px; }
+}
+.library-choices { grid-column:1/-1; display:flex; gap:10px 22px; flex-wrap:wrap; }
+#library-embedding { grid-column:1/-1; }
+#library-embedding .agent-check input { flex:none; }
+#library-scope { max-height:134px; overflow-y:auto; padding:2px; display:grid; gap:10px; }
+#library-scope label { min-width:0; }
+#library-embedding .agent-pair label { min-width:0; }
+#library-embedding #library-grant { line-height:1.6; color:var(--text); }
+#library-content .library-summary { border-left:2px solid var(--accent); padding:2px 12px; line-height:1.6; }
+#library-alert:not(:empty) { scroll-margin-top:8px; }
+@media (max-width:670px) {
+  #library-panel .modal-header .agent-actions { flex-wrap:nowrap; }
+  #library-panel .modal-header > div:first-child { overflow:hidden; }
+  #library-budget { max-width:50%; }
 }

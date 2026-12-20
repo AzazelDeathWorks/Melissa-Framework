@@ -1,3 +1,4 @@
+pub(crate) mod hybrid;
 use super::{Archive, Catalog, Error, Result, Source, Value, json};
 use rusqlite::{Connection, params};
 use std::{
@@ -22,12 +23,14 @@ struct Index {
     key: String,
     db: Connection,
     marks: Vec<Mark>,
+    vectors: Option<Arc<hybrid::Bank>>,
 }
 #[derive(Default)]
 pub(crate) struct Cache {
     index: Option<Index>,
     touched: Option<Instant>,
     armed: bool,
+    running: std::sync::Weak<()>,
 }
 impl Drop for Cache {
     fn drop(&mut self) {
@@ -36,6 +39,7 @@ impl Drop for Cache {
 }
 impl Cache {
     pub(crate) fn clear(&mut self) {
+        self.running = Default::default();
         let Some(index) = self.index.take() else {
             return;
         };
@@ -88,6 +92,15 @@ impl Cache {
             }
         });
     }
+    fn prepare(&mut self, archive: &Archive, cat: &Catalog) -> Result<bool> {
+        let key = crate::digest(&crate::app::bytes(&(&archive.project, cat))?);
+        let cold = self.index.as_ref().is_none_or(|i| i.key != key);
+        if cold {
+            self.clear();
+            self.index = Some(Index::build(key, archive, cat)?);
+        }
+        Ok(cold)
+    }
     pub(super) fn search(
         &mut self,
         archive: &Archive,
@@ -95,14 +108,9 @@ impl Cache {
         query: &str,
     ) -> Result<Value> {
         let terms = query_terms(query)?;
-        let key = crate::digest(&crate::app::bytes(&(&archive.project, cat))?);
-        let cold = self.index.as_ref().is_none_or(|i| i.key != key);
-        if cold {
-            self.clear();
-            self.index = Some(Index::build(key, archive, cat)?);
-        }
+        let cold = self.prepare(archive, cat)?;
         let index = self.index.as_ref().ok_or(Error::Store)?;
-        let hits = index.search(archive, cat, &terms)?;
+        let hits = index.search(archive, cat, &terms, &[])?;
         Ok(json!({"hits":hits,"cold":cold,"passages":index.marks.len(),
             "revision":cat.revision,"project":archive.project,"network_calls":0,"model_calls":0}))
     }
@@ -403,7 +411,12 @@ impl Index {
             return Err(Error::Store);
         }
         tx.commit().map_err(db_error)?;
-        Ok(Self { key, db, marks })
+        Ok(Self {
+            key,
+            db,
+            marks,
+            vectors: None,
+        })
     }
     fn rank(&self, query: &str) -> Result<Vec<usize>> {
         let mut stmt=self.db.prepare("SELECT rowid FROM docs WHERE docs MATCH ?1 ORDER BY bm25(docs,2.5,5.0,1.0),rowid LIMIT ?2").map_err(db_error)?;
@@ -414,7 +427,13 @@ impl Index {
             .map_err(db_error)?;
         matches.map(|v| v.map_err(db_error)).collect()
     }
-    fn search(&self, archive: &Archive, cat: &Catalog, terms: &[String]) -> Result<Vec<Value>> {
+    fn search(
+        &self,
+        archive: &Archive,
+        cat: &Catalog,
+        terms: &[String],
+        semantic: &[(usize, i32)],
+    ) -> Result<Vec<Value>> {
         let exact = expression(terms, false);
         let expanded = expression(terms, true);
         let mut scores: BTreeMap<usize, (u64, bool)> = BTreeMap::new();
@@ -427,6 +446,15 @@ impl Index {
                 entry.0 += weight * 1_000_000 / (61 + rank as u64);
                 entry.1 |= weight == 2;
             }
+        }
+        // The top semantic matches participate in reciprocal rank fusion.
+        // Direct matches always carry two votes and cannot be displaced by
+        // a semantic-only match for a similar but different identifier.
+        let mut distances = BTreeMap::new();
+        for (rank, &(row, similarity)) in semantic.iter().enumerate() {
+            let entry = scores.entry(row).or_default();
+            distances.insert(row, (similarity, entry.0 != 0));
+            entry.0 += 1_000_000 / (61 + rank as u64);
         }
         let mut sorted: Vec<_> = scores.into_iter().collect();
         sorted.sort_unstable_by_key(|(id, (score, _))| (std::cmp::Reverse(*score), *id));
@@ -457,13 +485,26 @@ impl Index {
             let original = text
                 .get(mark.begin as usize..mark.begin as usize + usize::from(mark.len))
                 .ok_or(Error::Store)?;
+            let similarity = distances.get(&row);
+            // Preserve hard constraints on codes, paths and versions even
+            // when a dense search would otherwise offer a related result.
+            if matches!(similarity, Some((_, false)))
+                && !hybrid::has_identifiers(src, original, terms)
+            {
+                continue;
+            }
             if !seen.insert((crate::digest(original.trim().as_bytes()), &src.version)) {
                 continue;
             }
             let (skip, within, quote) = best_excerpt(original, terms);
             let offset = mark.begin as usize + within;
-            hits.push(json!({"id":src.id,"digest":src.digest,"title":src.title,"version":src.version,"url":src.url,
-                "offset":offset,"line":mark.line+skip as u32,"excerpt":quote,"direct":direct,"observed_ms":src.observed_ms}));
+            let mut hit = json!({"id":src.id,"digest":src.digest,"title":src.title,"version":src.version,"url":src.url,
+                "offset":offset,"line":mark.line+skip as u32,"excerpt":quote,"direct":direct,"observed_ms":src.observed_ms});
+            if let Some(&(cosine, lexical)) = similarity {
+                hit["similarity_milli"] = json!(cosine);
+                hit["lexical"] = json!(lexical);
+            }
+            hits.push(hit);
             if hits.len() == PAGE {
                 break;
             }

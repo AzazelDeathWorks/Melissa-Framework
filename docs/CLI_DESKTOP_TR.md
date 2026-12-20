@@ -21,7 +21,7 @@ Tarayıcının otomatik açılmasını istemiyorsanız `gui` sonrasına `--no-op
 3. **Ayarlar** içinden kendi yerel sunucunuzu veya sağlayıcınızı seçin. Yerel kullanımda yalnız cihazınıza bağlı adresi, sunucunun desteklediği protokolü, model adını ve gerçek sınırları girin. Model çağrısına ayrıca izin verin. Seçtiğiniz uzak sağlayıcı, sohbet ve izinli bağlamı alabilir.
 4. **Plan** kipinde inceleme başlatın. Uygulama öncesinde proje yolunu, dosyaları, komutları ve görev kimliğini inceleyin. Bilinmeyen fiyat, eksik ortam veya güncelliğini yitirmiş kaynak işlemi durdurabilir. Plan kipinde yazma kapalıdır. İzin verdiğiniz dosyaları ve kontrolleri uygulamak için normal sohbete dönün. Geliştirme sürümünü önce atılabilir bir projede deneyin.
 5. **Kişisel ajanlar** bölümünden kalıcı veya süreli bir ajan oluşturun. Arama, soru, özel not, iş bütçesi ve zamanlayıcı için [ajan kılavuzuna](STUDIO_AGENTS_TR.md) bakın.
-6. **Kaynak arşivi** içinden Kaynak ekle seçeneğine tıklayın. “Aralık ayında yedekleme başlar.” metnini “Takvim” adıyla kaydedin. `backup` aramasıyla Türkçe alıntıyı açın. [Belge güncelleme ve ağ izinleri](STUDIO_LIBRARY_TR.md) ayrı açıklanır.
+6. **Kaynak arşivi** içinden Kaynak ekle seçeneğine tıklayın. “Aralık ayında yedekleme başlar.” metnini “Takvim” adıyla kaydedin. `backup` aramasıyla Türkçe alıntıyı açın. [Belge güncelleme ve ağ izinleri](STUDIO_LIBRARY_TR.md) ayrı açıklanır. Model ile iki dil arasında arama için [anlam araması kılavuzunu](STUDIO_SEMANTIC_TR.md) inceleyin.
 
 Aynı deneme alanına ikinci bir terminalden bir görev ekleyebilirsiniz. Görevler panelinde Yenile düğmesini kullanın.
 

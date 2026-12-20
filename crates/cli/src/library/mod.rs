@@ -91,6 +91,10 @@ pub(crate) enum Operation {
     Search {
         query: String,
     },
+    Hybrid {
+        query: String,
+        embedding: index::hybrid::Options,
+    },
     Open {
         id: String,
         digest: String,
@@ -393,6 +397,7 @@ fn local(app: &App, root: &Path, cache: &mut Cache, req: Request) -> Result<Valu
             let text = archive.read(src)?;
             index::excerpt(src, &text, offset)
         }
+        Operation::Hybrid { .. } => Err(Error::Denied("Model onayı gerekli.")),
         Operation::Fetch { .. } => {
             Err(Error::Denied("Ağ işlemi için tek kullanım izni gerekiyor."))
         }
@@ -408,6 +413,14 @@ pub(crate) async fn handle(
     cache: Arc<Mutex<Cache>>,
     req: Request,
 ) -> Result<Value> {
+    if let Request::Use {
+        project,
+        revision,
+        operation: Operation::Hybrid { query, embedding },
+    } = req
+    {
+        return index::hybrid::search(home, root, cache, project, revision, query, embedding).await;
+    }
     let Request::Use {
         project,
         revision,

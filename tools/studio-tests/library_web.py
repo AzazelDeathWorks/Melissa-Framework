@@ -31,22 +31,7 @@ with tempfile.TemporaryDirectory() as temp:
     hit=results['hits'][0]
     proof=call(dict(kind='open',id=hit['id'],digest=hit['digest'],offset=hit['offset']))
     assert 'rustup' in proof['text'].lower()
-    # Hand-labelled after reading this chapter. Report misses too, and do
-    # not treat these same-chapter checks as independent acceptance data.
-    samples=[
-        ("rustup güncelleme", "rustup update"),
-        ("rustc sürüm", "rustc --version"),
-        ("Windows kurulum", "Visual Studio"),
-        ("yerel belgeler nasıl açılır", "rustup doc"),
-        ("önbellek cargo", "--offline"),
-        ("Ubuntu derleyici", "build-essential"),
-        ("linker errors", "C compiler"),
-        ("how to uninstall rustup", "rustup self uninstall"),
-        ("what does xcode-select install", "xcode-select"),
-        ("offline documentation", "rustup doc"),
-        ("how to get dependencies in advance", "get-dependencies"),
-        ("version commit hash", "commit date"),
-    ]
+    from rust_chapter_cases import samples
     details=[]
     for query,anchor in samples:
         result=call(dict(kind="search",query=query))
