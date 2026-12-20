@@ -20,7 +20,7 @@
 
 | Geliştirme derlemesi | Görev tepe RAM | CPU süresi | Okuma miktarı | Geçen süre |
 | --- | ---: | ---: | ---: | ---: |
-| Önceki sürüm `8c464c1` | 131,1 MiB | 378,00 sn | 1.608,7 MiB | 437,41 sn |
+| Önceki sürüm `d29f205` | 131,1 MiB | 378,00 sn | 1.608,7 MiB | 437,41 sn |
 | Dosyalar tek tek okundu | 32,4 MiB | 384,29 sn | 1.512,7 MiB | 466,25 sn |
 | Tek tek okuma ve toplu şifreli kayıt | 36,4 MiB | 42,82 sn | 336,4 MiB | 52,32 sn |
 
