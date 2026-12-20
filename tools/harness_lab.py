@@ -24,7 +24,7 @@ FROZEN = "melissa.lab-frozen/v1"
 COHORTS = {"small", "repository", "long_horizon", "large_rust"}
 MIN_FULL_COHORTS = {"small": 50, "repository": 50, "long_horizon": 30, "large_rust": 20}
 AXES = {"context_state", "compaction", "repository_index_cache", "project_memory",
-        "adaptive_replanning", "model_routing", "tool_profile", "runtime_revision"}
+        "adaptive_replanning", "agent_strategy", "model_routing", "tool_profile", "runtime_revision"}
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}\Z")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 MIN_FREE_BYTES = 4 * 1024**3
@@ -109,12 +109,18 @@ def axis_settings(axis, arm_names, settings, hashes):
     require(hashes[0] == hashes[1], "feature comparisons must use the same binary")
     differences = {key for key in baseline.keys() | treatment.keys()
                    if baseline.get(key) != treatment.get(key)}
-    field = {"model_routing": "model_pool", "tool_profile": "tool_profile"}.get(axis, "lab_variant")
-    require(differences == {field}, "experiment changes settings outside its declared axis")
     if axis == "model_routing":
-        require(not baseline.get("model_pool") and treatment.get("model_pool"),
-                "routing trial needs a single-model baseline and an alternative pool")
+        require(differences == {"model_pool", "fusion_worker"},
+                "routing trial must change only the inventory and confirmed worker")
+        worker = treatment.get("fusion_worker")
+        pool = treatment.get("model_pool")
+        require(not baseline.get("model_pool") and not baseline.get("fusion_worker")
+                and isinstance(worker, str) and worker and isinstance(pool, list)
+                and len(pool) == 1 and isinstance(pool[0], dict) and pool[0].get("id") == worker,
+                "routing trial needs a pinned Fusion pair")
         return
+    field = "tool_profile" if axis == "tool_profile" else "lab_variant"
+    require(differences == {field}, "experiment changes settings outside its declared axis")
     require(not baseline.get("model_pool") and not treatment.get("model_pool"),
             "same-model experiment requires an empty model pool")
     if field == "lab_variant":

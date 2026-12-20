@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Melissa Studio</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <div id="app" class="workbench">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="Kenar çubuğu (Ctrl+B)" aria-label="Kenar çubuğu">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <div class="brand">
+          <svg width="29" height="28" viewBox="0 0 32 30" aria-hidden="true">
+      <defs>
+        <linearGradient id="m" x2=".9" y2=".8">
+          <stop stop-color="#d6cfff" />
+          <stop offset=".6" stop-color="#9c8fff" />
+          <stop offset="1" stop-color="#7263ed" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M3 25V5L16 20 29 5V25"
+        stroke="url(#m)"
+        fill="none"
+        stroke-width="4.8"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      />
+      <path
+        d="M10 22 16 28 22 22"
+        fill="none"
+        stroke="#b7afff"
+        stroke-width="2.8"
+        stroke-linejoin="round"
+      />
+    </svg>
+          <span class="brand-name">Melissa</span>
+          <span id="version-pill" class="pill pill-muted">v0.3</span>
+        </div>
+        <button id="btn-workspace" class="chip-btn" title="Çalışma klasörünü değiştir (/project)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.2L7.7 4.5H12.5C13.33 4.5 14 5.17 14 6V11.5C14 12.33 13.33 13 12.5 13H3.5C2.67 13 2 12.33 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.3"/></svg>
+          <span id="workspace-label">Proje seçilmedi</span>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <button id="btn-model-pill" class="model-pill" title="Model ve sağlayıcı ayarları (/model)">
+          <span class="model-indicator" id="model-indicator"></span>
+          <span id="model-label">Model yapılandırılmadı</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-context-pill" class="pill pill-interactive" title="Bağlam bütçesi ve kaynak durumu (/status)">
+          <span id="context-label">Bağlam: —</span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-palette" class="icon-btn" title="Komut paleti (Ctrl+P)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5L6 8L2.5 11.5M7.5 11.5H13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-search" class="icon-btn" title="Konuşmada ara (Ctrl+F)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-toggle-tools" class="icon-btn" title="Araç ayrıntılarını aç/kapat (Ctrl+O)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M10.5 2.5L13.5 5.5L6 13H3V10L10.5 2.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="Ayarlar (/settings)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.5 4.5M11.5 11.5L12.6 12.6M12.6 3.4L11.5 4.5M4.5 11.5L3.4 12.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btn-toggle-inspector" class="icon-btn active" title="Sağ denetleyici paneli">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+        <button id="btn-exit" class="icon-btn icon-btn-danger" title="Güvenli çıkış (/exit)">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2V7.5M4.5 4.2C3.3 5.2 2.5 6.7 2.5 8.4C2.5 11.4 5 13.8 8 13.8C11 13.8 13.5 11.4 13.5 8.4C13.5 6.7 12.7 5.2 11.5 4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Body -->
+    <div class="workspace-grid">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-top">
+          <button id="btn-new-chat" class="btn btn-primary btn-full">
+            <span>+ Yeni Konuşma</span>
+          </button>
+          <nav class="studio-nav" aria-label="Çalışma alanı">
+            <button data-view="tasks"><span>Görevler</span><span id="task-count"></span></button>
+            <button id="btn-agents"><span>Kişisel ajanlar</span>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="5" width="12" height="9" rx="3"/><path d="M8 5V2M6 8v3m4-3v3"/><circle cx="8" cy="2" r="1"/></svg></button>
+            <button id="btn-library"><span>Kaynak arşivi</span>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M2 2v12M5 2v12M8 2v12M10.5 2l3.5 12M2 5h3M2 11h3"/></svg></button>
+            <button data-view="files">Proje dosyaları</button>
+            <button data-view="diff">Değişiklikler</button>
+            <button data-view="status">Kaynak kullanımı</button>
+          </nav>
+          <input id="thread-filter" class="input input-sm" type="text" placeholder="Konuşmalarda filtrele..." />
+        </div>
+        <div id="conversation-list" class="conversation-list"></div>
+        <div class="sidebar-footer">
+          <div class="sse-status">
+            <span id="sse-dot" class="status-dot"></span>
+            <span id="sse-label">Bağlanıyor...</span>
+          </div>
+          <div id="sidebar-metrics" class="sidebar-metrics">RSS: —</div>
+        </div>
+      </aside>
+
+      <!-- Center Conversation Pane -->
+      <main class="center-pane">
+        <!-- Search Bar (hidden by default) -->
+        <div id="search-bar" class="search-bar hidden">
+          <input id="search-input" class="input input-sm" type="text" placeholder="Konuşmada ara..." />
+          <span id="search-count" class="muted-sm">0/0</span>
+          <button id="btn-search-prev" class="btn btn-ghost btn-xs">Önceki</button>
+          <button id="btn-search-next" class="btn btn-ghost btn-xs">Sonraki</button>
+          <button id="btn-search-close" class="icon-btn">✕</button>
+        </div>
+
+        <!-- Setup / Warning Banners -->
+        <div id="connection-warning" class="banner banner-warn hidden" role="status">Bağlantı kesildi. Son alınan veriler gösteriliyor.</div>
+        <div id="banner-stack" class="banner-stack"></div>
+
+        <!-- Pending Native Question / Scope Card -->
+        <div id="pending-interaction-host" class="pending-host hidden"></div>
+
+        <!-- Plan Proposal Banner -->
+        <div id="proposal-bar" class="proposal-bar hidden">
+          <div class="proposal-info">
+            <span class="pill pill-emerald">Öneri Hazır</span>
+            <span id="proposal-summary" class="proposal-summary"></span>
+          </div>
+          <div class="proposal-actions">
+            <button id="btn-apply-proposal" class="btn btn-emerald btn-sm">Kapsam İncele &amp; Uygula</button>
+          </div>
+        </div>
+
+        <!-- Stream Container -->
+        <div id="messages-scroll" class="messages-scroll">
+          <div id="messages-list" class="messages-list"></div>
+        </div>
+
+        <!-- Composer Area -->
+        <div class="composer-wrap">
+          <div id="queue-strip" class="queue-strip hidden"></div>
+
+          <div class="composer-card" id="composer-card">
+            <div id="autocomplete-popover" class="autocomplete-popover hidden"></div>
+            <textarea
+              id="composer-input"
+              class="composer-input"
+              rows="1"
+              placeholder="İsteğini yaz... (/ komutlar, @ dosya ekle, Shift+Tab plan modu)"
+            ></textarea>
+            <div class="composer-toolbar">
+              <div class="composer-toolbar-left">
+                <div class="mode-switch" role="group" aria-label="Çalışma modu">
+                  <button id="btn-mode-chat" class="mode-btn active" title="Normal sohbet ve uygulama">Sohbet</button>
+                  <button id="btn-mode-plan" class="mode-btn" title="Salt okunur araştırma ve planlama (Shift+Tab)">Plan</button>
+                </div>
+                <button id="btn-compact" class="btn btn-ghost btn-xs" title="Özgün geçmişi koruyarak bağlamı özetle (/compact)">Özetle</button>
+                <button id="btn-queue-msg" class="btn btn-ghost btn-xs" title="Mesajı sonraki sıraya bırak (Ctrl+Q)">Sıraya Al</button>
+              </div>
+              <div class="composer-toolbar-right">
+                <span id="composer-hint" class="muted-xs">Enter gönder · Shift+Enter satır</span>
+                <button id="btn-stop" class="btn btn-danger btn-sm hidden" title="Çalışan işi durdur (Esc)">Durdur</button>
+                <button id="btn-send" class="btn btn-primary btn-sm" title="Gönder (Enter)">Gönder</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Inspector Pane -->
+      <aside id="inspector" class="inspector">
+        <div class="inspector-tabs">
+          <button class="tab-btn active" data-tab="diff">Değişiklik</button>
+          <button class="tab-btn" data-tab="files">Dosyalar</button>
+          <button class="tab-btn" data-tab="status">Durum</button>
+          <button class="tab-btn" data-tab="tasks">Görevler</button>
+        </div>
+
+        <!-- Tab: Diff & Undo -->
+        <section id="tab-diff" class="inspector-panel active">
+          <div class="panel-header">
+            <span class="panel-title">Değişiklikler &amp; Geri Alma</span>
+            <button id="btn-refresh-diff" class="btn btn-ghost btn-xs">Yenile</button>
+          </div>
+          <div id="diff-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Files Explorer -->
+        <section id="tab-files" class="inspector-panel">
+          <div class="panel-header">
+            <div id="files-breadcrumb" class="breadcrumb">Kök</div>
+            <button id="btn-refresh-files" class="btn btn-ghost btn-xs">Yenile</button>
+          </div>
+          <form id="project-search" role="search">
+            <input type="search" id="project-query" class="input input-sm" placeholder="Projede metin veya sembol ara" aria-label="Projede yerel arama" autocomplete="off">
+            <button class="btn btn-secondary btn-sm" id="project-submit">Ara</button>
+          </form>
+          <div id="files-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Status & Resources -->
+        <section id="tab-status" class="inspector-panel">
+          <div class="panel-header">
+            <span class="panel-title">Bağlam &amp; Kaynaklar</span>
+            <button id="btn-refresh-status" class="btn btn-ghost btn-xs">Ölç</button>
+          </div>
+          <div id="status-content" class="panel-body"></div>
+        </section>
+
+        <!-- Tab: Tasks & Audit -->
+        <section id="tab-tasks" class="inspector-panel">
+          <div class="panel-header">
+            <span class="panel-title">Görevler &amp; Kayıtlar</span>
+            <div class="panel-header-actions">
+              <button id="btn-copy-transcript" class="btn btn-ghost btn-xs">Transkript</button>
+              <button id="btn-refresh-tasks" class="btn btn-ghost btn-xs">Yenile</button>
+            </div>
+          </div>
+          <input type="search" aria-label="Görev ara" id="task-filter" class="input input-sm" placeholder="Görev, durum veya kimlik ara" />
+          <div id="tasks-content" class="panel-body"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal -->
+  <div id="modal-palette" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <input id="palette-input" class="palette-input" type="text" placeholder="Komut ara... (Esc kapat)" />
+      </div>
+      <div id="palette-list" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Settings & Provider Modal -->
+  <dialog id="library-panel" aria-labelledby="library-title">
+    <div class="modal-header">
+      <div><h3 id="library-title">Kaynak arşivi</h3><div id="library-path" class="muted-xs"></div></div>
+      <div class="agent-actions">
+        <button id="library-cancel" class="btn btn-danger btn-sm" hidden>Durdur</button>
+        <button id="library-refresh" class="btn btn-ghost btn-sm" title="Yalnızca bu cihazdaki listeyi yeniler">Yenile</button>
+        <button id="library-close" class="icon-btn" aria-label="Arşivi kapat">✕</button>
+      </div>
+    </div>
+    <div class="agent-grid" id="library-grid">
+      <section class="agent-sidebar" aria-label="Proje arşivi">
+        <button id="library-add" class="btn btn-secondary btn-full">+ Kaynak ekle</button>
+        <div id="library-list"></div>
+        <div class="agent-privacy"><span></span>Bu cihazda şifreli</div>
+      </section>
+      <section id="library-main" class="agent-main">
+        <form id="library-search" role="search">
+          <input id="library-query" aria-label="Arşivde ara" class="input" type="search" autocomplete="off" required maxlength="320" placeholder="Terim, hata kodu veya sürüm ara">
+          <button id="library-submit" class="btn btn-primary">Ara</button>
+          <div class="library-choices">
+            <label class="agent-check"><input id="library-code" type="checkbox">Proje dosyalarında da ara</label>
+            <label class="agent-check"><input id="library-dense" type="checkbox">Anlam araması ekle</label>
+          </div>
+          <fieldset id="library-embedding" disabled hidden>
+            <legend>Yerel anlam modeli</legend>
+            <p>Yalnız güvendiğin bir yerel sunucu kullan. Bu seçim sohbet modelini değiştirmez.</p>
+            <div class="agent-pair">
+              <label>Model biçimi<select class="input" id="library-format" required>
+                <option value="">Biçim seç</option><option value="qwen3">Qwen3 Embedding</option><option value="bge_m3">BGE-M3</option>
+              </select></label>
+              <label>Model kimliği<input class="input" id="library-model" required autocomplete="off" maxlength="128" placeholder="Sunucudaki tam isim"></label>
+              <label>127.0.0.1 bağlantı noktası<input id="library-port" type="number" min="1024" max="65535" class="input" required placeholder="8081"></label>
+              <label>En düşük benzerlik<input id="library-cutoff" class="input" type="number" min="0.1" max="1" step="0.001" value="0.50" required></label>
+            </div>
+            <div class="agent-between"><strong>Aranacak belgeler</strong><span class="muted-xs" id="library-budget"></span></div>
+            <div id="library-scope"></div>
+            <p>En çok 16 belge, 128 KiB ve 512 parça. Proje dosyalarında yalnız sözcük araması yapılır.</p>
+            <label class="agent-check"><input id="library-trust" type="checkbox" required><span id="library-grant"></span></label>
+            <button id="library-run-hybrid" class="btn btn-primary">Seçilen belgelerde ara</button>
+          </fieldset>
+        </form>
+        <div id="library-alert" role="status"></div>
+        <div id="library-content"></div>
+      </section>
+    </div>
+    <footer><span id="library-count"></span><span>Yerel arama · TR / EN</span></footer>
+  </dialog>
+
+  <dialog id="agent-panel" aria-labelledby="agent-title">
+    <div class="modal-header">
+      <div><h3 id="agent-title">Kişisel ajanlar</h3><div id="agent-path" class="muted-xs"></div></div>
+      <div class="agent-actions">
+        <button id="agent-refresh" class="btn btn-ghost btn-sm">Yenile</button>
+        <button id="agent-close" class="icon-btn" aria-label="Ajanları kapat">✕</button>
+      </div>
+    </div>
+    <div class="agent-grid">
+      <section class="agent-sidebar" aria-label="Ajanlarım">
+        <button id="agent-add" class="btn btn-secondary btn-full">+ Yeni ajan</button>
+        <div id="agent-list"></div>
+        <div class="agent-privacy"><span aria-hidden="true"></span> Bu projeye özel</div>
+      </section>
+      <div class="agent-main">
+        <div id="agent-alert" role="status"></div>
+        <section id="agent-content"></section>
+        <section id="agent-history" aria-label="İş geçmişi"></section>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Sağlayıcı, Model ve Tercihler</h3>
+        <button class="icon-btn modal-close" data-close="modal-settings">✕</button>
+      </div>
+      <div class="modal-body settings-layout">
+        <!-- Consent & Spending -->
+        <div class="card">
+          <div class="card-row">
+            <div>
+              <div class="card-title">API Kullanım Onayı</div>
+              <div class="muted-xs">Model çağrıları yalnız onay açıkken ve seçtiğin sağlayıcıya gönderilir.</div>
+            </div>
+            <label class="switch">
+              <input id="pref-api-consent" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="card-row mt-10">
+            <div class="field-inline">
+              <label for="pref-spending">Konuşma harcama sınırı (USD, boş = sınırsız)</label>
+              <input id="pref-spending" class="input input-sm" type="text" placeholder="örn. 5.00" />
+            </div>
+            <button id="btn-save-prefs" class="btn btn-secondary btn-sm">Tercihleri Kaydet</button>
+          </div>
+        </div>
+
+        <details class="card" id="local-setup">
+          <summary class="card-title">Düşük bellekli yerel model</summary>
+          <p>Güvendiğin llama.cpp sunucusunu ve GGUF dosyasını kullan. Bu ekran dosya indirmez ve sunucuyu başlatmaz.</p>
+          <div class="form-grid">
+            <div class="field"><label for="local-kind">Kullanım</label>
+              <select id="local-kind" class="input input-sm">
+                <option value="chat">Sohbet ve alıntı</option>
+                <option value="qwen3">Anlam araması · Qwen3</option>
+                <option value="bge_m3">Anlam araması · BGE-M3</option>
+              </select>
+            </div>
+            <div class="field"><label for="local-alias">Model için seçtiğin ad</label>
+              <input id="local-alias" autocomplete="off" class="input input-sm" maxlength="96" placeholder="yerel-model">
+            </div>
+            <div class="field"><label for="local-port">127.0.0.1 bağlantı noktası</label>
+              <input id="local-port" class="input input-sm" type="number" min="1024" max="65535" value="8080">
+            </div>
+            <div class="field"><label for="local-idle">Uykuya kadar geçen saniye</label>
+              <input id="local-idle" class="input input-sm" type="number" min="2" max="3600" value="30">
+            </div>
+            <div class="field"><label for="local-context">Bağlam kapasitesi</label>
+              <select class="input input-sm" id="local-context">
+                <option value="512">512 · Kısa alıntılar</option>
+                <option value="1024" selected>1.024 token</option>
+                <option value="2048">2.048 token</option>
+                <option value="4096">4.096 token</option>
+                <option value="8192">8.192 token</option>
+              </select>
+            </div>
+          </div>
+          <p id="local-guide">Adı harf veya rakamla başlat. İngilizce harfler, rakamlar, nokta, tire ve alt çizgi kullan.</p>
+          <div id="local-instructions" hidden>
+            <p>İki örnek yolu kendi tam dosya yollarınla değiştir. Komutu Melissa klasöründe ayrı bir terminalde çalıştır.</p>
+            <pre id="local-command" tabindex="0"></pre>
+            <p id="local-info"></p>
+            <div class="agent-actions">
+              <button id="local-copy" class="btn btn-secondary btn-sm">Komutu kopyala</button>
+              <button id="local-fill" class="btn btn-primary btn-sm">Sağlayıcı formunu doldur</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- Saved Providers -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-title">Kayıtlı Sağlayıcılar</div>
+            <button id="btn-probe-active" class="btn btn-ghost btn-xs">Bağlantı Testi</button>
+          </div>
+          <div id="providers-list" class="providers-list"></div>
+        </div>
+
+        <section class="card" id="fusion-settings" aria-labelledby="fusion-title" hidden>
+          <div class="card-header-row">
+            <div class="card-title" id="fusion-title">Fusion</div>
+            <span class="pill pill-muted" id="fusion-status"></span>
+          </div>
+          <p class="muted-xs" id="fusion-description"></p>
+          <label for="fusion-worker">Görevi uygulayan model</label>
+          <select id="fusion-worker" class="input input-sm"></select>
+          <details id="fusion-recommendation">
+            <summary>İzin verdiğim API bağlantılarından öner</summary>
+            <p class="muted-xs">Seçili model planlar. Öneri yalnızca aşağıda işaretlediğin, bu cihazda anahtarı kayıtlı API'leri kullanır. Harcama yapılmaz.</p>
+            <div id="fusion-allow"></div>
+            <button id="fusion-suggest" class="btn btn-secondary btn-sm">Uygulayıcı öner</button>
+          </details>
+          <div class="card-row mt-10">
+            <div id="fusion-preview" role="status" class="muted-xs"></div>
+            <button id="fusion-apply" class="btn btn-primary btn-sm">Seçimi onayla</button>
+          </div>
+        </section>
+
+        <!-- Add / Edit Provider -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-title" id="provider-form-title">Yeni Sağlayıcı Ekle</div>
+            <button id="btn-reset-provider-form" class="btn btn-ghost btn-xs hidden">İptal / Yeni</button>
+          </div>
+          <div id="presets-grid" class="presets-grid"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Sağlayıcı ID</label>
+              <input id="f-provider-id" class="input input-sm" placeholder="openai, deepseek, custom..." />
+            </div>
+            <div class="field">
+              <label>API Protokolü</label>
+              <select id="f-protocol" class="input input-sm">
+                <option value="openai_chat_completions">OpenAI Chat Completions</option>
+                <option value="openai_responses">OpenAI Responses</option>
+                <option value="anthropic_messages">Anthropic Messages</option>
+              </select>
+            </div>
+            <div class="field field-span2">
+              <label>Base URL (Anahtar buraya yazılmaz)</label>
+              <input id="f-base-url" class="input input-sm" placeholder="https://api.example.com/v1" />
+            </div>
+            <div class="field">
+              <label>Kimlik Bilgisi Modu</label>
+              <select id="f-cred-mode" class="input input-sm">
+                <option value="stored">Şifreli Kasada Sakla (Önerilen)</option>
+                <option value="env">Ortam Değişkeni</option>
+                <option value="file">Yerel Anahtar Dosyası</option>
+                <option value="none">Anahtarsız Yerel Sunucu</option>
+                <option value="keep" id="opt-cred-keep" disabled>Mevcut Kimlik Bilgisini Koru</option>
+              </select>
+            </div>
+            <div class="field" id="cred-value-wrap">
+              <label id="cred-value-label">API Anahtarı (Geri okunmaz)</label>
+              <input id="f-cred-value" class="input input-sm" type="password" autocomplete="off" placeholder="sk-..." />
+            </div>
+            <div class="field">
+              <label>Model ID</label>
+              <div class="input-row">
+                <input id="f-model" class="input input-sm" placeholder="gpt-5-mini, claude-sonnet-4-5..." />
+              </div>
+            </div>
+            <div class="field">
+              <label>Bağlam / Çıktı Kapasitesi (token)</label>
+              <div class="input-row">
+                <input id="f-context" class="input input-sm" type="number" value="128000" min="512" />
+                <input id="f-output" class="input input-sm" type="number" value="8192" min="128" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Girdi / Çıktı Fiyatı (USD / 1M token, isteğe bağlı)</label>
+              <div class="input-row">
+                <input id="f-in-price" class="input input-sm" placeholder="örn. 0.50" />
+                <input id="f-out-price" class="input input-sm" placeholder="örn. 1.50" />
+              </div>
+            </div>
+            <div class="field field-checks">
+              <label class="checkbox-inline"><input id="f-json-obj" type="checkbox" checked /> JSON Object</label>
+              <label class="checkbox-inline"><input id="f-json-schema" type="checkbox" /> Native JSON Schema</label>
+              <label class="checkbox-inline"><input id="f-vision" type="checkbox" /> Görsel (Vision)</label>
+            </div>
+          </div>
+          <div class="form-footer">
+            <button id="btn-save-provider" class="btn btn-primary btn-sm">Sağlayıcıyı Kaydet ve Seç</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workspace Picker Modal -->
+  <div id="modal-workspace" class="modal-backdrop hidden">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3>Çalışma Klasörü &amp; Ortam Kontrolü</h3>
+        <button class="icon-btn modal-close" data-close="modal-workspace">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>Klasör Yolu (Mutlak veya göreli)</label>
+          <div class="input-row">
+            <input id="f-workspace-path" class="input input-sm" placeholder="/home/ubuntu/repos/..." />
+            <button id="btn-apply-workspace" class="btn btn-primary btn-sm">Bağla</button>
+          </div>
+        </div>
+        <div id="workspace-doctor-box" class="doctor-box mt-12"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contract Approval Modal (/apply) -->
+  <div id="modal-approval" class="modal-backdrop hidden">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3>Kapsam İncelemesi ve Onay</h3>
+        <button class="icon-btn modal-close" data-close="modal-approval">✕</button>
+      </div>
+      <div class="modal-body" id="approval-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-approval">Vazgeç</button>
+        <button id="btn-confirm-approval" class="btn btn-emerald btn-sm">Onayla ve Başlat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Model Picker Modal (fetched from provider) -->
+  <div id="modal-models" class="modal-backdrop hidden">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>Sağlayıcı Modelleri</h3>
+        <button class="icon-btn modal-close" data-close="modal-models">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="models-filter" class="input input-sm mb-8" placeholder="Model ara..." />
+        <div id="models-list" class="models-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

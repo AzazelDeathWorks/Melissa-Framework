@@ -1,8 +1,9 @@
 //! Local CLI host. Acknowledging a plan does not mint a process/model permit,
 //! execute a worker, or replace independent protected acceptance.
+mod agents;
 pub mod app;
 pub mod args;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod capabilities_tests;
 pub mod console;
 pub mod context_bridge;
@@ -17,7 +18,10 @@ pub mod domain;
 pub mod engine;
 pub mod extensions;
 pub mod frontend;
+pub mod gui;
 pub mod instructions;
+mod library;
+mod local_server;
 pub mod maintenance;
 pub mod preparation;
 mod process_measurement;
@@ -26,10 +30,12 @@ pub mod project_memory;
 pub mod recipe;
 mod repository_signals;
 pub mod resources;
+mod review_evidence;
 pub mod services;
 pub mod session;
 mod session_ui;
 pub mod settings;
+pub mod staging;
 mod tool_adapter;
 pub mod views;
 pub type Result<T = ()> = std::result::Result<T, Error>;

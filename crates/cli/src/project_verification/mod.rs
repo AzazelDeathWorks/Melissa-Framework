@@ -2,7 +2,7 @@
 //! or become the harness's own independent verification evidence.
 pub mod runner;
 pub mod settings;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests;
 pub mod tools;
 use crate::{Error, Result};

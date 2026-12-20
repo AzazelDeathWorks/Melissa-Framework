@@ -1244,6 +1244,258 @@ fn registered_fixture_counters_are_protocol_bound_and_unknown_images_are_explici
 }
 
 #[test]
+fn fresh_review_pages_are_pinned_only_when_required_until_an_assistant_consumes_them() {
+    for intelligence in [false, true] {
+        for required in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut store, task, _) = setup(dir.path());
+            let mut request = request(Protocol::OpenAiChatCompletions, 3);
+            request.max_output_tokens = 1024;
+            let Message::Assistant { response } = &mut request.messages[5] else {
+                panic!()
+            };
+            response.calls[0].name = "task_evidence_read".into();
+            response.continuation[0]["tool_calls"][0]["function"]["name"] =
+                json!("task_evidence_read");
+            let mut definition = request.tools[1].clone();
+            definition.name = "task_evidence_read".into();
+            request.tools.push(definition);
+            let proof =
+            json!({"artifact_id":"required-proof", "required_review_evidence":required, "content":"exact proof ü\n".repeat(1700)})
+                .to_string();
+            let Message::ToolResult { content, .. } = &mut request.messages[6] else {
+                panic!()
+            };
+            *content = proof.clone();
+            let mut compiler = if intelligence {
+                intelligent()
+            } else {
+                ContextCompiler::default()
+            };
+            let transport = HttpTransport::new(true).unwrap();
+            let ep = endpoint(Protocol::OpenAiChatCompletions);
+            let (_, report) = compiler
+                .compile(
+                    &mut request,
+                    &transport,
+                    &ep,
+                    40_000,
+                    &mut store,
+                    &task,
+                    "review-delivery",
+                    vec![],
+                )
+                .unwrap();
+            assert!(!report.archived.is_empty());
+            assert!(
+                report
+                    .archived
+                    .iter()
+                    .all(|record| record.call_id != "call2")
+            );
+            assert!(
+                matches!(&request.messages[6], Message::ToolResult { content, .. } if content == &proof)
+            );
+            // A fresh page that cannot fit must stop dispatch, never count as
+            // delivered while being silently replaced by an archive link.
+            let constrained = compiler.compile(
+                &mut request,
+                &transport,
+                &ep,
+                20_000,
+                &mut store,
+                &task,
+                "review-delivery",
+                vec![],
+            );
+            if !required {
+                assert!(
+                    constrained
+                        .unwrap()
+                        .1
+                        .archived
+                        .iter()
+                        .any(|record| record.call_id == "call2")
+                );
+                continue;
+            }
+            assert!(constrained.is_err());
+            assert!(
+                matches!(&request.messages[6], Message::ToolResult { content, .. } if content == &proof)
+            );
+            assert!(store.journal().model_requests(&task).unwrap().is_empty());
+            let Message::Assistant { mut response } = request.messages[5].clone() else {
+                panic!()
+            };
+            response.calls.clear();
+            response.text = "I have received the required page.".into();
+            response.continuation = vec![json!({"role":"assistant","content":response.text})];
+            response.stop = StopReason::EndTurn;
+            request.messages.push(Message::Assistant { response });
+            let (_, report) = compiler
+                .compile(
+                    &mut request,
+                    &transport,
+                    &ep,
+                    20_000,
+                    &mut store,
+                    &task,
+                    "review-delivery",
+                    vec![],
+                )
+                .unwrap();
+            assert!(
+                report
+                    .archived
+                    .iter()
+                    .any(|record| record.call_id == "call2")
+            );
+        }
+    }
+}
+
+#[test]
+fn medium_recent_diagnostics_are_recoverable_under_capacity_pressure() {
+    for (repetitions, capacity) in [(350, 20_000), (75, 8_000)] {
+        for protocol in [
+            Protocol::OpenAiChatCompletions,
+            Protocol::OpenAiResponses,
+            Protocol::AnthropicMessages,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut store, task, profile) = setup(dir.path());
+            let mut request = request(protocol, 3);
+            request.max_output_tokens = 1024;
+            for message in &mut request.messages {
+                if let Message::ToolResult {
+                    content, is_error, ..
+                } = message
+                {
+                    *content = "compiler diagnostic ü\n".repeat(repetitions);
+                    *is_error = true;
+                }
+            }
+            let original = request.clone();
+            let (_, report) = intelligent()
+                .compile(
+                    &mut request,
+                    &HttpTransport::new(true).unwrap(),
+                    &endpoint(protocol),
+                    capacity,
+                    &mut store,
+                    &task,
+                    "medium-diagnostics",
+                    vec![],
+                )
+                .unwrap();
+            assert_eq!(report.reserved_output_tokens, 1024);
+            assert!(report.conservative_input_units + report.reserved_output_tokens <= capacity);
+            assert!(!report.archived.is_empty());
+            for (before, after) in original.messages.iter().zip(&request.messages) {
+                if let Message::ToolResult { is_error, .. } = after {
+                    assert!(*is_error);
+                } else {
+                    assert_eq!(before, after);
+                }
+            }
+            for record in report.archived {
+                let page = read_history(
+                    &store,
+                    &ToolContext {
+                        task_id: task.clone(),
+                        profile_id: profile.clone(),
+                        run_id: "medium-diagnostics".into(),
+                        request_id: "request".into(),
+                        invocation_id: "history-page".into(),
+                        attempt_id: "history-page:attempt".into(),
+                        generation: 1,
+                    },
+                    &json!({"artifact_ref":record.artifact_ref,"start_byte":0,"max_bytes":16384})
+                        .to_string(),
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                let payload: Value = serde_json::from_str(&page.content).unwrap();
+                let expected = original
+                    .messages
+                    .iter()
+                    .find_map(|message| match message {
+                        Message::ToolResult {
+                            call_id, content, ..
+                        } if call_id == &record.call_id => Some(content),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(payload["content"].as_str(), Some(expected.as_str()));
+            }
+            assert!(store.journal().model_requests(&task).unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
+fn small_observations_stop_archiving_once_the_next_request_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, task, _) = setup(dir.path());
+    let protocol = Protocol::OpenAiChatCompletions;
+    let mut request = request(protocol, 3);
+    for message in &mut request.messages {
+        if let Message::ToolResult { content, .. } = message {
+            *content = "compiler diagnostic ü\n".repeat(75);
+        }
+    }
+    let last = request.messages.last().unwrap().clone();
+    let (_, report) = intelligent()
+        .compile(
+            &mut request,
+            &HttpTransport::new(true).unwrap(),
+            &endpoint(protocol),
+            8_000,
+            &mut store,
+            &task,
+            "medium-diagnostics",
+            vec![],
+        )
+        .unwrap();
+    assert!(report.conservative_input_units + report.reserved_output_tokens <= 8_000);
+    assert!(!report.archived.is_empty());
+    assert_eq!(request.messages.last(), Some(&last));
+}
+
+#[test]
+fn archive_links_that_grow_small_observations_are_not_substituted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, task, _) = setup(dir.path());
+    let protocol = Protocol::OpenAiChatCompletions;
+    let mut request = request(protocol, 3);
+    for message in &mut request.messages {
+        if let Message::ToolResult { content, .. } = message {
+            *content = "compiler diagnostic ü\n".repeat(75);
+        }
+    }
+    let original = request.clone();
+    let result = ContextCompiler::default().compile(
+        &mut request,
+        &HttpTransport::new(true).unwrap(),
+        &endpoint(protocol),
+        8_000,
+        &mut store,
+        &task,
+        &"longrun".repeat(100),
+        vec![],
+    );
+    assert!(result.is_err());
+    assert_eq!(request.messages, original.messages);
+    assert!(
+        store
+            .list_artifacts(&task)
+            .unwrap()
+            .iter()
+            .all(|artifact| { artifact.logical_type != "context.archived-observation" })
+    );
+}
+
+#[test]
 fn oversized_recent_tool_results_are_paged_without_reducing_output_capacity() {
     let dir = tempfile::tempdir().unwrap();
     let (mut store, task, profile) = setup(dir.path());

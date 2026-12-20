@@ -46,6 +46,21 @@ impl Fixture {
     pub fn app(&self) -> App {
         App::open(&self.home).unwrap()
     }
+    fn acceptance(&self, task: &Value) -> String {
+        let id = task["task_id"].as_str().unwrap();
+        let store = melissa_local_store::LocalStore::open(
+            &self.home.join("tasks").join(id).join("store"),
+            melissa_code_quality::vault::open_key(&self.home.join("store-key.dpapi")).unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        store
+            .journal()
+            .task(id)
+            .unwrap()
+            .contract
+            .acceptance_contract_digest
+    }
     pub fn task(&self) -> Value {
         self.app()
             .create_execution(
@@ -392,7 +407,51 @@ fn new_executable_tasks_approve_serial_verification_even_from_a_single_step_reci
 }
 
 #[test]
-fn approved_model_pool_is_displayed_without_reading_alternative_credentials() {
+fn read_only_recipe_does_not_add_model_rounds_and_keeps_host_acceptance() {
+    let mut f = Fixture::new();
+    f.recipe.agents = vec![f.recipe.agents[1].clone()];
+    let before = f.recipe.acceptance_digest().unwrap();
+    let task = f.task();
+    let agents = task["execution_plan"]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["profile"], "melissa.code.reviewer");
+    assert!(
+        task["profile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "melissa.core.independent-qa")
+    );
+    assert_eq!(f.acceptance(&task), before);
+    assert_eq!(task["task_accepted"], false);
+}
+
+#[test]
+fn agent_strategy_lab_control_is_one_writer_with_the_same_protected_host_acceptance() {
+    let f = Fixture::new();
+    let before = f.recipe.acceptance_digest().unwrap();
+    let mut settings: Value = serde_json::from_slice(&fs::read(&f.config).unwrap()).unwrap();
+    settings["lab_variant"] = json!("agent_strategy_off");
+    fs::write(&f.config, serde_json::to_vec(&settings).unwrap()).unwrap();
+    f.app().configure(&f.config).unwrap();
+    let task = f.task();
+    assert_eq!(
+        task["execution_plan"]["agents"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(f.acceptance(&task), before);
+    assert!(
+        task["profile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "melissa.core.independent-qa")
+    );
+    assert_eq!(task["model_budget"]["known_cost_micro_usd"], 0);
+}
+
+#[test]
+fn model_inventory_requires_explicit_fusion_before_granting_access() {
     let f = Fixture::new();
     let mut config: Value = serde_json::from_slice(&fs::read(&f.config).unwrap()).unwrap();
     let mut alternate = config.clone();
@@ -408,7 +467,27 @@ fn approved_model_pool_is_displayed_without_reading_alternative_credentials() {
     assert_eq!(imported["secret_resolved"], false);
     assert_eq!(imported["models"].as_array().unwrap().len(), 2);
     let task = f.task();
+    let normal = &task["execution_plan"]["approved_models"];
+    assert_eq!(normal.as_array().unwrap().len(), 1);
+    assert_eq!(normal[0]["role"], "selected");
+    assert!(!task.to_string().contains("alternative-fixture"));
+    assert_eq!(imported["models"][1]["role"], "inactive");
+    let normal_digest = task["settings_digest"].clone();
+    config["fusion_worker"] = json!("nonexistent");
+    fs::write(&f.config, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(f.app().configure(&f.config).is_err());
+    assert_eq!(
+        f.app().configuration().unwrap()["settings_digest"],
+        normal_digest
+    );
+    config["fusion_worker"] = json!("alternate");
+    fs::write(&f.config, serde_json::to_vec(&config).unwrap()).unwrap();
+    let change = f.app().configure(&f.config).unwrap();
+    assert_ne!(change["settings_digest"], normal_digest);
+    let task = f.task();
     let plan = &task["execution_plan"]["approved_models"];
+    assert_eq!(plan[0]["role"], "planner_reviewer");
+    assert_eq!(plan[1]["role"], "worker");
     assert_eq!(plan[1]["tool_profile"], "terminal");
     assert_eq!(plan[1]["provider"], "alternative-fixture");
     assert!(!task.to_string().contains("MELISSA_UNUSED_POOL_FIXTURE_KEY"));

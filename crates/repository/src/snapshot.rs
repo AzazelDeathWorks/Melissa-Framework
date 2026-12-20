@@ -331,6 +331,89 @@ impl Repository {
         self.read_locked_with_cancel(&mut pin, path, Some(cancel))
             .map(Some)
     }
+    /// Hash the pinned visible files without filling the worker body cache.
+    /// One shared buffer bounds extra storage independently of project size.
+    fn metadata_pass(&self, cancel: &AtomicBool) -> Result<RepositorySnapshot> {
+        let mut buf = vec![0u8; 64 * 1024];
+        self.capture(cancel, |path, pin| {
+            self.check_path(path)?;
+            let limit = self.limits.max_file_bytes;
+            if pin.file.metadata()?.len() > limit {
+                return Err(Error::Quota("file bytes"));
+            }
+            pin.file.seek(SeekFrom::Start(0))?;
+            let mut hash = blake3::Hasher::new();
+            let mut bytes = 0;
+            loop {
+                check_cancel(cancel)?;
+                let count = pin.file.read(&mut buf)?;
+                if count == 0 {
+                    break;
+                }
+                bytes += count as u64;
+                if bytes > limit {
+                    return Err(Error::Quota("file bytes"));
+                }
+                hash.update(&buf[..count]);
+            }
+            Ok(FileVersion {
+                path: path.into(),
+                identity: pin.identity.clone(),
+                digest: format!("blake3:{}", hash.finalize().to_hex()),
+                bytes,
+            })
+        })
+    }
+
+    /// Independent scans detect races even when journal receipts are unavailable.
+    pub fn snapshot_metadata(&self, cancel: &AtomicBool) -> Result<RepositorySnapshot> {
+        let first = self.metadata_pass(cancel)?;
+        if self.metadata_pass(cancel)? != first {
+            return Err(Error::Stale("source changed during metadata scan"));
+        }
+        Ok(first)
+    }
+
+    /// Retain exactly one set of file bodies for consumers needing frozen bytes.
+    pub fn snapshot_with_bytes(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<(RepositorySnapshot, BTreeMap<String, Vec<u8>>)> {
+        self.fold_snapshot(cancel, BTreeMap::new(), |files, path, mut body| {
+            body.shrink_to_fit();
+            files.insert(path.to_owned(), body);
+        })
+    }
+
+    /// Process one visible file at a time. The accumulator is released only
+    /// after a second pass verifies the complete snapshot. Callers must keep
+    /// intermediate observations private and free of external effects.
+    pub fn fold_snapshot<T>(
+        &self,
+        cancel: &AtomicBool,
+        mut accumulator: T,
+        mut visit: impl FnMut(&mut T, &str, Vec<u8>),
+    ) -> Result<(RepositorySnapshot, T)> {
+        let first = self.capture(cancel, |path, pin| {
+            let (version, body) = self.read_locked_with_cancel(pin, path, Some(cancel))?;
+            visit(&mut accumulator, path, body);
+            Ok(version)
+        })?;
+        if self.metadata_pass(cancel)? != first {
+            return Err(Error::Stale("source changed during capture"));
+        }
+        Ok((first, accumulator))
+    }
+
+    pub fn validate_metadata(&self, snapshot: &RepositorySnapshot, cancel: &AtomicBool) -> Result {
+        if self.snapshot_metadata(cancel)? != *snapshot {
+            return Err(Error::Stale(
+                "repository snapshot changed or its envelope was altered",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn snapshot(&self, cancel: &AtomicBool) -> Result<RepositorySnapshot> {
         let mut cache = self
             .cache
@@ -856,6 +939,43 @@ mod worker_preflight_tests {
         assert!(matches!(
             repo.worker_input_with_budget(&snapshot, &cancel, 4096),
             Err(Error::Quota(_))
+        ));
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+    #[test]
+    fn same_seal_across_chunk_boundaries_without_filling_worker_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for n in [0, 1, 65535, 65536, 65537, 131072] {
+            fs::write(root.join(format!("file{n}.txt")), vec![42; n]).unwrap();
+        }
+        fs::write(root.join(".env"), "secret").unwrap();
+        let cancel = AtomicBool::new(false);
+        let repo = Repository::open(&root, Default::default(), vec![]).unwrap();
+        let metadata = repo.snapshot_metadata(&cancel).unwrap();
+        let (with_files, files) = repo.snapshot_with_bytes(&cancel).unwrap();
+        assert_eq!(metadata, with_files);
+        assert_eq!(files.len(), 6);
+        assert!(!files.contains_key(".env"));
+        assert!(repo.cache.lock().unwrap().bodies.is_empty());
+        assert_eq!(repo.snapshot(&cancel).unwrap(), metadata);
+        for file in metadata.files.iter() {
+            assert_eq!(digest(&files[&file.path]), file.digest);
+        }
+        fs::write(root.join("file1.txt"), [55]).unwrap();
+        assert!(repo.validate_metadata(&metadata, &cancel).is_err());
+        cancel.store(true, std::sync::atomic::Ordering::Release);
+        assert!(matches!(
+            repo.snapshot_metadata(&cancel),
+            Err(Error::Cancelled)
+        ));
+        assert!(matches!(
+            repo.snapshot_with_bytes(&cancel),
+            Err(Error::Cancelled)
         ));
     }
 }

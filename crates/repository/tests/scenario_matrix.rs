@@ -6,21 +6,14 @@ use melissa_repository::{
     git::{GitOperation, GitPlan},
     unified::ProposedChange,
 };
-use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool};
+use std::{fs, path::Path, sync::atomic::AtomicBool};
 fn no() -> AtomicBool {
     AtomicBool::new(false)
 }
 fn git(root: &Path, args: &[&str], success: bool) -> Vec<u8> {
-    let o = Command::new("C:/Program Files/Git/mingw64/bin/git.exe")
-        .env_clear()
-        .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "NUL")
-        .env("GIT_CONFIG_SYSTEM", "NUL")
+    let o = support::fixture_git()
         .args([
             "--no-optional-locks",
-            "-c",
-            "core.hooksPath=NUL",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -199,7 +192,12 @@ fn real_unmerged_git_state_is_preserved_in_the_private_worker() {
             &no(),
         )
         .unwrap();
-    let report = result.report.unwrap();
+    let report = result.report.unwrap_or_else(|| {
+        panic!(
+            "{}",
+            support::worker_error(b.store(), &t.task_id, &result.observation.artifact_refs)
+        )
+    });
     assert_eq!(report.exit_code, Some(0));
     assert_eq!(report.stdout, expected);
     assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);

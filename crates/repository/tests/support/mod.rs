@@ -157,3 +157,47 @@ pub fn container(
     b.policy_control().replace(policy).unwrap();
     b
 }
+
+/// Host Git prepares disposable test data only. The production worker stays
+/// restricted to the immutable, network-isolated image in its policy.
+pub fn fixture_git() -> std::process::Command {
+    #[cfg(windows)]
+    let (exe, null) = ("C:/Program Files/Git/mingw64/bin/git.exe", "NUL");
+    #[cfg(unix)]
+    let (exe, null) = ("/usr/bin/git", "/dev/null");
+    let mut cmd = std::process::Command::new(exe);
+    cmd.env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_SYSTEM", null)
+        .args(["-c", &format!("core.hooksPath={null}")]);
+    #[cfg(windows)]
+    cmd.env(
+        "SystemRoot",
+        std::env::var_os("SystemRoot").expect("Windows system directory"),
+    );
+    cmd
+}
+
+pub fn page_bytes(page: &serde_json::Value) -> Vec<u8> {
+    match page["encoding"].as_str() {
+        Some("utf8") => page["text"].as_str().unwrap().as_bytes().to_vec(),
+        Some("byte_array") => serde_json::from_value(page["bytes"].clone()).unwrap(),
+        _ => panic!("missing or unknown page encoding"),
+    }
+}
+
+/// Preserve the broker's reason in failures. Missing reports must never be
+/// interpreted as successful work, including on hosts without pinned images.
+pub fn worker_error(store: &LocalStore, task: &str, artifacts: &[String]) -> String {
+    let artifact = artifacts
+        .iter()
+        .find(|v| v.ends_with(":execution-report"))
+        .expect("execution report reference");
+    let raw = store.get_artifact(task, artifact).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    format!(
+        "Worker report missing. Error {}. Control {}. Reconciliation {}.",
+        record["error"], record["control_reason"], record["requires_reconciliation"]
+    )
+}

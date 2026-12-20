@@ -37,6 +37,19 @@ class HarnessLabTests(unittest.TestCase):
                        "negative": "negative", "recipe": "recipe.json"}],
         }
 
+    def test_routing_requires_one_explicit_worker(self):
+        base = {"model": "planner"}
+        pool = [{"id": "worker", "settings": {"model": "coder"}}]
+        def compare(value):
+            LAB.axis_settings("model_routing", ("baseline", "treatment"),
+                              {"baseline": base, "treatment": value}, ("same", "same"))
+        treatment = dict(base, model_pool=pool, fusion_worker="worker")
+        compare(treatment)
+        for wrong in (dict(base, model_pool=pool), dict(treatment, fusion_worker="other"),
+                      dict(treatment, model="different"), dict(treatment, model_pool=pool * 2)):
+            with self.assertRaises(ValueError):
+                compare(wrong)
+
     def freeze(self):
         path = self.root / "plan.json"
         LAB.write(path, self.plan)
@@ -68,6 +81,18 @@ class HarnessLabTests(unittest.TestCase):
                               {"baseline": {"model": "one"}, "treatment": {"model": "two",
                                                                         "tool_profile": "terminal"}},
                               ["same", "same"])
+
+    def test_agent_strategy_control_freezes_same_model_source_oracle_and_budget(self):
+        self.plan["axis"] = "agent_strategy"
+        (self.root / "baseline.json").unlink()
+        LAB.write(self.root / "baseline.json", {"model": "fixture", "lab_variant": "agent_strategy_off"})
+        frozen = self.freeze()["plan"]
+        self.assertEqual(frozen["axis"], "agent_strategy")
+        self.assertEqual(frozen["campaign_ceiling_micro_usd"], 4000)
+        (self.root / "treatment.json").unlink()
+        LAB.write(self.root / "treatment.json", {"model": "different"})
+        with self.assertRaisesRegex(ValueError, "outside its declared axis"):
+            LAB.freeze(self.root / "plan.json")
 
     def test_source_change_rejected_before_task_execution(self):
         plan = self.freeze()["plan"]

@@ -1,12 +1,12 @@
 //! Single terminal product surface. Legacy structured task commands remain
 //! available to automation; interactive users work in one conversation.
-mod chat;
-mod commands;
-mod configure;
-mod execution;
+pub(crate) mod chat;
+pub(crate) mod commands;
+pub(crate) mod configure;
+pub(crate) mod execution;
 mod interactions;
-mod settings;
-mod status;
+pub(crate) mod settings;
+pub(crate) mod status;
 mod transcript;
 mod ui;
 use crate::{
@@ -28,7 +28,7 @@ use std::{
 use tokio::sync::mpsc;
 use ui::Ui;
 
-const HELP: &str = "Bir şey sor veya yapmak istediğini yaz. Sohbet için proje seçmek gerekmez.\n\n/settings  Sağlayıcı, anahtar, model ve tercihler\n/model     Konuşmayı koruyarak model değiştir\n/plan      Plan modu (Shift+Tab ile normal moda dön)\n/apply     Konuşulan planı kapsam incelemesine al\n/new       Yeni konuşma; önceki kayıt korunur\n/resume    Tüm kayıtlı konuşmalar\n/project   Gerektiğinde klasör bağla veya oluştur\n/diff      Değişiklikleri incele\n/undo      Seçilen değişikliği geri al\n/search    Konuşmada ara (Ctrl+F, F3 sonraki)\n/compact   Geçmişi silmeden model bağlamını özetle\n/status    Durum, bağlam sayımı ve CLI kaynakları (API çağırmaz)\n/transcript  Konuşma ve araç ayrıntıları\n/queue     Bekleyen mesajları incele / taslağa geri al\n/exit      Güvenle çık\n\nPgUp/PgDn ve tekerlek geçmişi kaydırır. Ctrl+End sona döner.\nCtrl+O araç ayrıntılarını açar. Ctrl+R önceki mesajlarını gösterir.\nEnter gönderir; Alt+Enter veya Ctrl+J yeni satır ekler.\nYanıt gelirken Enter mesajı sıraya alır; kod çalışırken yeni talimat işe iletilir.\nCtrl+Q mesajı sonraki işe bırakır. Esc işi durdurur.\nTeknik otomasyon komutları: melissa --help-all";
+const HELP: &str = "Bir şey sor veya yapmak istediğini yaz. Sohbet için proje seçmek gerekmez.\n\n/settings  Sağlayıcı, anahtar, model ve tercihler\n/model     Konuşmayı koruyarak model değiştir\n/plan      Plan modu (Shift+Tab ile normal moda dön)\n/apply     Konuşulan planı kapsam incelemesine al\n/new       Yeni konuşma; önceki kayıt korunur\n/resume    Tüm kayıtlı konuşmalar\n/project   Gerektiğinde klasör bağla veya oluştur\n/diff      Değişiklikleri incele\n/publish   Doğrulanmış değişiklikleri incele ve ana projeye aktar\n/undo      Seçilen değişikliği geri al\n/search    Konuşmada ara (Ctrl+F, F3 sonraki)\n/compact   Geçmişi silmeden model bağlamını özetle\n/status    Durum, bağlam sayımı ve CLI kaynakları (API çağırmaz)\n/transcript  Konuşma ve araç ayrıntıları\n/queue     Bekleyen mesajları incele / taslağa geri al\n/exit      Güvenle çık\n\nPgUp/PgDn ve tekerlek geçmişi kaydırır. Ctrl+End sona döner.\nCtrl+O araç ayrıntılarını açar. Ctrl+R önceki mesajlarını gösterir.\nEnter gönderir; Alt+Enter veya Ctrl+J yeni satır ekler.\nYanıt gelirken Enter mesajı sıraya alır; kod çalışırken yeni talimat işe iletilir.\nCtrl+Q mesajı sonraki işe bırakır. Esc işi durdurur.\nTeknik otomasyon komutları: melissa --help-all";
 
 enum Finished {
     Chat(Box<Conversation>),
@@ -234,7 +234,7 @@ impl Job {
         Ok(())
     }
 }
-fn open_app(home: &Path) -> Result<App> {
+pub(crate) fn open_app(home: &Path) -> Result<App> {
     if !home.join("home.json").is_file() {
         App::init(home)?;
     }
@@ -958,6 +958,10 @@ pub async fn run(home: &Path, workspace: &Path) -> Result {
                                 Err(e) => Err(e),
                             }
                         }
+                        "/publish" => match &conversation {
+                            Some(c) => execution::publish(&mut ui, &app, c, "apply"),
+                            None => Err(Error::Usage("Önce bir konuşma aç.")),
+                        },
                         "/undo" => match &conversation {
                             Some(c) => execution::undo(&mut ui, &app, c),
                             None => Err(Error::Usage("Önce bir konuşma aç.")),

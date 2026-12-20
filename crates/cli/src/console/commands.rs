@@ -1,4 +1,4 @@
-pub(super) const COMMANDS: &[(&str, &str)] = &[
+pub(crate) const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Komutlar ve klavye kısayolları"),
     ("/status", "Bağlam, bütçe ve kaynaklar · API çağırmaz"),
     ("/settings", "Sağlayıcı, model ve tercihler"),
@@ -9,6 +9,10 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/new", "Önceki kaydı koruyarak yeni konuşma"),
     ("/resume", "Kayıtlı konuşmaya dön"),
     ("/diff", "Değişiklikleri incele"),
+    (
+        "/publish",
+        "Doğrulanmış kopyayı incele ve ana projeye aktar",
+    ),
     ("/undo", "Seçilen değişikliği kontrollü geri al"),
     ("/compact", "Özgün geçmişi koruyarak bağlamı özetle"),
     ("/search", "Konuşmada ara"),

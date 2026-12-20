@@ -188,6 +188,14 @@ fn report(store: &LocalStore, id: &str) -> Result<Value> {
     }
 
     let (tool_calls, tool_attempts, tool_latency, search_latency) = tool_metrics(&events)?;
+    let review_routes = store
+        .list_artifacts(id)?
+        .into_iter()
+        .filter(|artifact| artifact.logical_type == "cli.review-route")
+        .map(|artifact| {
+            crate::app::decode::<Value>(&store.get_artifact(id, &artifact.artifact_id)?)
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "schema_version": "melissa.task-metrics/v1",
         "command": "task metrics",
@@ -199,6 +207,7 @@ fn report(store: &LocalStore, id: &str) -> Result<Value> {
             "run_wall_basis": "first_running_to_terminal_journal_event_including_pauses",
             "model_dispatch_attempts": dispatches,
             "model_route_dispatch_counts": model_routes,
+            "review_model_evidence": review_routes,
             "model_ledger_records": requests.len(),
             "model_unknown_outcomes": budget.unknown_requests,
             "model_latency_ms": model_latency,

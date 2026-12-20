@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 use std::io::{self, IsTerminal};
 
 pub async fn run(options: &args::Options) -> Result<Value> {
+    if let Command::LocalServer(spec) = &options.command {
+        spec.run()?;
+        return Ok(Value::Null);
+    }
     if let Command::UiRequest { workspace, request } = &options.command {
         let home = options.home.clone().map(Ok).unwrap_or_else(default_home)?;
         let client = crate::frontend::pipe::Client::for_project(&home, workspace)?;
@@ -72,11 +76,45 @@ pub async fn run(options: &args::Options) -> Result<Value> {
         .await?;
         return Ok(Value::Null);
     }
+    if let Command::Gui {
+        workspace,
+        port,
+        open,
+    } = &options.command
+    {
+        crate::gui::run(&home, workspace.as_deref(), *port, *open).await?;
+        return Ok(Value::Null);
+    }
     if matches!(options.command, Command::Init) {
         return App::init(&home);
     }
     let app = App::open(&home)?;
     match &options.command {
+        Command::Library { workspace, stdin } => {
+            use std::io::Read;
+            let request = if *stdin {
+                let mut raw = Vec::new();
+                io::stdin()
+                    .lock()
+                    .take(2 * 1024 * 1024 + 1)
+                    .read_to_end(&mut raw)?;
+                crate::library::parse(&raw)?
+            } else {
+                crate::library::Request::List {}
+            };
+            crate::library::handle(home, workspace.clone(), Default::default(), request).await
+        }
+        Command::Agents { workspace, stdin } => {
+            use std::io::Read;
+            let request = if *stdin {
+                let mut input = Vec::new();
+                io::stdin().lock().take(16385).read_to_end(&mut input)?;
+                crate::agents::parse(&input)?
+            } else {
+                crate::agents::Request::List {}
+            };
+            crate::agents::handle(&app, workspace, request).await
+        }
         Command::Observe {
             action,
             id,
@@ -113,6 +151,17 @@ pub async fn run(options: &args::Options) -> Result<Value> {
             digest,
             label,
         } => match action.as_str() {
+            "stage-status" => app.stage_status(id),
+            "stage-preview" => app.stage_preview(id, "apply"),
+            "stage-undo-preview" => app.stage_preview(id, "undo"),
+            "stage-cleanup-preview" => app.stage_preview(id, "cleanup"),
+            "stage-apply" | "stage-undo" | "stage-cleanup" => app.stage_commit(
+                id,
+                action.trim_start_matches("stage-"),
+                digest
+                    .as_deref()
+                    .ok_or(crate::Error::Usage("Onay özeti gerekli."))?,
+            ),
             "continuity" | "checkpoints" => app.continuity(id),
             "changes" => crate::continuity::undo::changes(&app, id),
             "checkpoint" => app.checkpoint(id, label.as_ref().unwrap()),

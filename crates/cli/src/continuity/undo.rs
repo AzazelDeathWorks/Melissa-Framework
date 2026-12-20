@@ -127,6 +127,11 @@ pub fn changes(app: &App, task: &str) -> Result<Value> {
 }
 fn plan(app: &App, store: &LocalStore, task: &str, request: &Request) -> Result<Plan> {
     super::settled(app, store, task)?;
+    if app.workspace(store, task)?.origin.is_some() {
+        return Err(Error::Denied(
+            "Ayrı kopyanın ana proje değişiklikleri için stage-undo-preview kullan.",
+        ));
+    }
     let parent = store.journal().task(task)?;
     if !parent.record.state.is_terminal()
         && parent.record.state != melissa_core_contracts::TaskState::Running

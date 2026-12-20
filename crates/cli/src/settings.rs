@@ -47,6 +47,9 @@ pub enum Credential {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolModel {
+    /// Only transient GUI workers are discarded when the pair is unbound.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary_worker: bool,
     pub id: String,
     pub settings: Settings,
 }
@@ -61,6 +64,9 @@ pub(crate) enum LabVariant {
     RepositoryIndexCacheOff,
     ProjectMemoryOff,
     AdaptiveReplanningOff,
+    /// Explicit same-model laboratory baseline. Protected host acceptance is
+    /// retained; this is never inferred for normal user tasks.
+    AgentStrategyOff,
 }
 impl LabVariant {
     fn is_production(&self) -> bool {
@@ -98,6 +104,10 @@ pub struct Settings {
     pub rate_card: RateCard,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_pool: Vec<PoolModel>,
+    /// A saved alternative never authorizes a call. Only an explicitly
+    /// confirmed Fusion worker may execute alongside the selected planner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fusion_worker: Option<String>,
     #[serde(default, skip_serializing_if = "Measurements::is_empty")]
     pub measurements: Measurements,
     #[serde(
@@ -130,13 +140,22 @@ impl Settings {
         for entry in &self.model_pool {
             if !melissa_workflow::plan::identifier(&entry.id)
                 || !ids.insert(&entry.id)
+                || (entry.temporary_worker && self.fusion_worker.as_ref() != Some(&entry.id))
                 || !entry.settings.model_pool.is_empty()
+                || entry.settings.fusion_worker.is_some()
                 || !entry.settings.lab_variant.is_production()
                 || !models.insert((&entry.settings.provider_id, &entry.settings.model))
             {
                 return Err(Error::Usage("Invalid or duplicate model pool entry."));
             }
             entry.settings.validate_model()?;
+        }
+        if let Some(id) = &self.fusion_worker
+            && !self.model_pool.iter().any(|m| &m.id == id)
+        {
+            return Err(Error::Usage(
+                "Fusion için kayıtlı bir uygulayıcı seçilmeli.",
+            ));
         }
         Ok(())
     }
@@ -217,8 +236,24 @@ impl Settings {
                 .map(|entry| (entry.id.as_str(), &entry.settings)),
         )
     }
+    pub(crate) fn approved_models(&self) -> impl Iterator<Item = (&str, &Settings)> {
+        self.models()
+            .filter(|(id, _)| *id == "cli-selected" || self.fusion_worker.as_deref() == Some(*id))
+    }
     pub(crate) fn model_summary(&self) -> Value {
-        json!(self.models().map(|(id, m)| json!({
+        self.summarize_models(true)
+    }
+    pub(crate) fn approved_summary(&self) -> Value {
+        self.summarize_models(false)
+    }
+    fn summarize_models(&self, inventory: bool) -> Value {
+        json!(self.models().filter(|(id,_)| inventory || *id == "cli-selected" || self.fusion_worker.as_deref()==Some(*id)).map(|(id, m)| json!({
+            "role": match (id, &self.fusion_worker) {
+                ("cli-selected",None) => "selected",
+                ("cli-selected",Some(_)) => "planner_reviewer",
+                (_,Some(worker)) if worker == id => "worker",
+                _ => "inactive",
+            },
             "id":id,"provider":m.provider_id,"model":m.model,"origin":url::Url::parse(&m.endpoint).ok().map(|url|url.origin().ascii_serialization()),
             "protocol":m.protocol,"tool_profile":m.tool_profile,"measurements":m.measurements,"lab_variant":m.lab_variant,
             "context_tokens":m.context_tokens,"max_output_tokens":m.max_output_tokens,"request_timeout_ms":m.request_timeout_ms,
@@ -317,7 +352,13 @@ impl Settings {
         }
     }
     pub fn digest(&self) -> Result<String> {
-        Ok(digest(&bytes(self)?))
+        // Old pool approvals authorized a different, adaptive routing policy.
+        // Single-model digests and saved checkpoints stay byte-compatible.
+        if self.model_pool.is_empty() {
+            Ok(digest(&bytes(self)?))
+        } else {
+            Ok(digest(&bytes(&("melissa.pinned-models/v1", self))?))
+        }
     }
     pub(crate) fn context_compiler(
         &self,
@@ -442,6 +483,7 @@ mod tests {
                 .contains(":lab:true:false")
         );
         settings.model_pool.push(PoolModel {
+            temporary_worker: false,
             id: "lab-test".into(),
             settings: alternative,
         });

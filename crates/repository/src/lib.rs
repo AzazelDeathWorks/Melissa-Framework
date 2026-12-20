@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod archive;
 pub mod broker;
 pub mod discovery;
+mod disposal;
 #[cfg(windows)]
 mod file_journal;
 pub mod git;

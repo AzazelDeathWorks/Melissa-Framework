@@ -18,6 +18,76 @@ use melissa_workflow::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+fn previous_writer(store: &LocalStore, packet: &WorkPacket) -> Result<Option<(String, String)>> {
+    if !matches!(
+        packet.node.profile.as_str(),
+        "melissa.code.reviewer" | "melissa.code.security-reviewer"
+    ) {
+        return Ok(None);
+    }
+    let Some(summary) = packet.specialist_handoff.as_ref().and_then(|handoff| {
+        handoff
+            .candidate_summaries
+            .iter()
+            .rev()
+            .find(|s| s.writes_source)
+    }) else {
+        return Ok(None);
+    };
+    let result: melissa_model_gateway::agent_loop::RunResult =
+        decode(&store.get_artifact(&packet.parent_task.task_id, &summary.native_evidence_ref)?)?;
+    let Some(request) = result.request_ids.last() else {
+        return Ok(None);
+    };
+    let request = store.journal().model_request(request)?;
+    if result.task_id != packet.parent_task.task_id
+        || request.reservation.task_id != packet.parent_task.task_id
+        || request.reservation.profile_id != summary.profile
+    {
+        return Err(Error::Store);
+    }
+    if request.state != melissa_local_store::journal::ModelRequestState::Succeeded {
+        return Ok(None);
+    }
+    Ok(Some((
+        request.reservation.provider_id,
+        request.reservation.model_id,
+    )))
+}
+
+pub(crate) fn review_route(
+    store: &mut LocalStore,
+    packet: &WorkPacket,
+    selected: &Settings,
+) -> Result<serde_json::Value> {
+    let previous = previous_writer(store, packet)?;
+    let relation = match previous.as_ref() {
+        Some((provider, model))
+            if provider != &selected.provider_id || model != &selected.model =>
+        {
+            "different_configured_model"
+        }
+        Some(_) => "same_configured_model",
+        None => "unknown_no_writer_model_evidence",
+    };
+    let value = serde_json::json!({"run":packet.lease.run,"profile":packet.node.profile,"review_model_relation":relation,
+        "independent_correctness_proven":false,"basis":"host request ledger configured provider/model identities; aliases and shared model failures remain possible"});
+    let id = format!("cli:review-route:{}", packet.lease.run);
+    match store.get_artifact(&packet.parent_task.task_id, &id) {
+        Ok(raw) if decode::<serde_json::Value>(&raw)? == value => {}
+        Ok(_) => return Err(Error::Store),
+        Err(StoreError::NotFound(_)) => put(
+            store,
+            &packet.parent_task.task_id,
+            &id,
+            "review-route",
+            &bytes(&value)?,
+        )?,
+        Err(e) => return Err(e.into()),
+    }
+    Ok(value)
+}
+
 impl Settings {
     pub(crate) fn registration(
         &self,
@@ -146,10 +216,20 @@ pub(crate) fn select<'a>(
     repository_files: usize,
     input_units: u64,
 ) -> Result<(&'a str, &'a Settings)> {
-    // Leave the original one-model admission and reservation path intact.
-    if settings.model_pool.is_empty() {
+    // No implicit fallback. A normal task goes through the same fixed-model
+    // gateway, even when other providers are configured in the inventory.
+    let Some(worker) = settings.fusion_worker.as_deref() else {
         return Ok(("cli-selected", settings));
-    }
+    };
+    let required = match requirements.category.as_str() {
+        "coding" => worker,
+        "reasoning" | "review" => "cli-selected",
+        _ => return Err(Error::Denied("Unknown Fusion role.")),
+    };
+    let (id, model) = settings
+        .approved_models()
+        .find(|(id, _)| *id == required)
+        .ok_or(Error::Denied("The approved Fusion model is missing."))?;
     let task = &packet.parent_task;
     let artifact = format!("cli:model-route:{}", packet.lease.run);
     let settings_digest = settings.digest()?;
@@ -170,15 +250,13 @@ pub(crate) fn select<'a>(
             let selection: Selection = decode(&raw)?;
             if selection.settings_digest != settings_digest
                 || selection.plan_digest != packet.lease.plan_digest
+                || selection.registration != required
             {
                 return Err(Error::Conflict(
                     "Saved model route differs from the approved lease.",
                 ));
             }
-            return settings
-                .models()
-                .find(|(id, _)| *id == selection.registration)
-                .ok_or(Error::Store);
+            return Ok((id, model));
         }
         Err(StoreError::NotFound(_)) => {}
         Err(error) => return Err(error.into()),
@@ -211,51 +289,20 @@ pub(crate) fn select<'a>(
         estimated_cost_micro_usd: None,
         authorized_cost_micro_usd: Some(task.limits.max_cost_micro_usd),
     });
-    let quality_first = matches!(
-        class,
-        Complexity::Complex | Complexity::LongHorizon | Complexity::HighRisk
-    ) || matches!(requirements.category.as_str(), "review" | "reasoning");
-    let mut candidates = Vec::new();
-    for (id, m) in settings.models() {
-        let placeholder = ApiKey::new("metadata-only".into()).map_err(|_| Error::Store)?;
-        let registration = m.registration(
-            id,
-            m.endpoint_with_key(placeholder)?,
-            task.limits.max_wall_time_ms,
-        );
-        if let Some(cost) = admit(&registration, m, packet, requirements, &budget, input_units)? {
-            candidates.push((id, m, cost));
-        }
-    }
-    candidates.sort_by_key(|&(id, m, cost)| {
-        let quality = u64::from(1_000_001 - m.measurements.task_success_ppm.map_or(0, |v| v + 1));
-        let latency = m.measurements.p95_latency_ms.unwrap_or(u64::MAX);
-        if quality_first {
-            (
-                quality,
-                u64::from(id != "cli-selected" && m.measurements.task_success_ppm.is_none()),
-                cost,
-                latency,
-                id,
-            )
-        } else {
-            (cost, latency, quality, 0, id)
-        }
-    });
-    let (id, model, cost) = candidates.into_iter().next().ok_or(Error::Denied(
-        "No approved model fits this specialist's capabilities, context and remaining budget.",
-    ))?;
+    let placeholder = ApiKey::new("metadata-only".into()).map_err(|_| Error::Store)?;
+    let registration = model.registration(
+        id,
+        model.endpoint_with_key(placeholder)?,
+        task.limits.max_wall_time_ms,
+    );
+    let cost = admit(&registration, model, packet, requirements, &budget, input_units)?
+        .ok_or(Error::Denied("The pinned Fusion model cannot satisfy this role, context or remaining budget. No alternative was used."))?;
     let selection = Selection {
         settings_digest,
         plan_digest: packet.lease.plan_digest.clone(),
         registration: id.into(),
         complexity: class,
-        ranking: if quality_first {
-            "quality_cost_latency"
-        } else {
-            "cost_latency_quality"
-        }
-        .into(),
+        ranking: "explicit_fusion_pair".into(),
         tool_profile: model.tool_profile,
         conservative_cost_micro_usd: cost,
         remaining_cost_micro_usd: task

@@ -15,8 +15,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub const SDK_IMAGE: &str =
-    "sha256:fd18bccfbb336754152a58054354bcea114919c38c07ab40a25ced856f613c1e";
+pub const SDK_IMAGE: &str = melissa_container_executor::SDK_IMAGE;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {

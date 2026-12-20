@@ -55,6 +55,8 @@ pub(crate) struct Conversation {
     pub cost_micro_usd: Option<u64>,
     pub pending: Option<String>,
     pub last_task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_review: Option<String>,
     pub updated_ms: u64,
     #[serde(default)]
     pub host_notes: Vec<String>,
@@ -95,6 +97,7 @@ impl Conversation {
             cost_micro_usd: Some(0),
             pending: None,
             last_task: None,
+            pending_review: None,
             updated_ms: crate::app::now()?,
             host_notes: vec![],
             revision: 0,
@@ -195,7 +198,12 @@ impl Conversation {
         Ok(self.clone())
     }
     pub fn save(&mut self, app: &App) -> Result {
-        let _lock = session_lock(app, self)?;
+        let _lock = self.lock_current(app)?;
+        self.save_locked(app)
+    }
+
+    pub(crate) fn lock_current(&self, app: &App) -> Result<fs::File> {
+        let lock = session_lock(app, self)?;
         if self.directory(app).join("state.enc").exists()
             && load(app, &self.id)?.revision != self.revision
         {
@@ -203,8 +211,24 @@ impl Conversation {
                 "Konuşma başka bir oturumda değişti; /resume ile güncel kaydı aç.",
             ));
         }
-        self.save_locked(app)
+        Ok(lock)
     }
+
+    /// Check the disk revision before creating a task or authorizing dispatch.
+    /// Do not update the in-memory conversation until its new revision is saved.
+    pub(crate) fn edit_current<T>(
+        &mut self,
+        app: &App,
+        edit: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let _lock = self.lock_current(app)?;
+        let mut updated = self.clone();
+        let result = edit(&mut updated)?;
+        updated.save_locked(app)?;
+        *self = updated;
+        Ok(result)
+    }
+
     fn save_locked(&mut self, app: &App) -> Result {
         self.revision = self.revision.checked_add(1).ok_or(Error::Store)?;
         self.updated_ms = crate::app::now()?;
@@ -216,7 +240,7 @@ impl Conversation {
         )
     }
 }
-pub(super) fn session_lock(app: &App, c: &Conversation) -> Result<fs::File> {
+pub(crate) fn session_lock(app: &App, c: &Conversation) -> Result<fs::File> {
     let directory = c.directory(app);
     safe_path(&directory)?;
     fs::create_dir_all(&directory)?;
@@ -464,7 +488,7 @@ fn dispatch(
         .map_err(|_| Error::Store)?
         .validate(&args)
         .map_err(|_| Error::Usage("Araç girdisi şemayla uyuşmuyor."))?;
-    repo.validate_snapshot(snapshot, cancel)?;
+    repo.validate_metadata(snapshot, cancel)?;
     match name {
         "last_task_status" => {
             let id = c
@@ -887,7 +911,7 @@ pub(crate) async fn turn(
                 if repository.is_none() {
                     let repo = Repository::open(c.workspace()?, Default::default(), vec![])?;
                     app.require_separate_workspace(&repo)?;
-                    let snapshot = repo.snapshot(&cancel)?;
+                    let snapshot = repo.snapshot_metadata(&cancel)?;
                     repository = Some((repo, snapshot));
                 }
                 let (repository, snapshot) = repository.as_ref().ok_or(Error::Store)?;

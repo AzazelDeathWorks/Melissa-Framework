@@ -4,7 +4,7 @@ pub mod frontend;
 pub mod host;
 pub mod operator;
 pub mod settings;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests;
 pub mod tools;
 use crate::{

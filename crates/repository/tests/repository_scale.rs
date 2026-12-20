@@ -374,7 +374,16 @@ fn native_structural_refactor_runs_real_callers_from_more_than_1024_files() {
             &no(),
         )
         .unwrap();
-    let report = result.report.unwrap();
+    let report = result.report.unwrap_or_else(|| {
+        panic!(
+            "{}",
+            support::worker_error(
+                broker.store(),
+                &task.task_id,
+                &result.observation.artifact_refs
+            )
+        )
+    });
     assert_eq!(
         report.exit_code,
         Some(0),
@@ -444,13 +453,7 @@ async fn structural_dispatcher_pages_complete_evidence_and_labels_stale_source()
         let page: serde_json::Value = serde_json::from_str(&page.content).unwrap();
         let p = &page["result"];
         assert_eq!(p["source_freshness"], "CURRENT");
-        assembled.extend(
-            p["bytes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap() as u8),
-        );
+        assembled.extend(support::page_bytes(p));
         if p["complete"] == true {
             break;
         }

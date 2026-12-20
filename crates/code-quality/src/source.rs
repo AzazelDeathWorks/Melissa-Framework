@@ -26,28 +26,17 @@ impl FrozenSource {
         &self.snapshot
     }
     pub fn capture(repo: &Repository, cancel: &AtomicBool) -> Result<Self> {
-        let snapshot = repo.snapshot(cancel)?;
-        let mut files = BTreeMap::new();
-        for version in &snapshot.files {
-            if cancel.load(Ordering::Acquire) {
-                return Err(Error::Cancelled);
-            }
-            let (observed, bytes) = repo.read(&version.path)?;
-            if observed != *version {
-                return Err(Error::Stale("file changed during capture"));
-            }
-            files.insert(version.path.clone(), bytes);
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
         }
-        if repo.snapshot(cancel)? != snapshot {
-            return Err(Error::Stale("tree changed during capture"));
-        }
+        let (snapshot, files) = repo.snapshot_with_bytes(cancel)?;
         Ok(Self { snapshot, files })
     }
     pub fn current(&self, repo: &Repository, cancel: &AtomicBool) -> Result {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        if repo.snapshot(cancel)? != self.snapshot {
+        if repo.snapshot_metadata(cancel)? != self.snapshot {
             return Err(Error::Stale("reviewed tree changed"));
         }
         Ok(())

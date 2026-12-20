@@ -5,6 +5,12 @@ ve korumalı kabul tarifine sahip iki kolda ölçer. Her deneme yeni bir çalı�
 klasörü ve şifreli görev deposu açar. Dosya kapsamı, korumalı kabul ve kaynak
 kontrolleri deney sırasında da uygulanır.
 
+Dağıtımın SDK imajı yerelde yoksa, operatör kendi doğruladığı imajın tam
+`sha256:` kimliğini derleme sırasında `MELISSA_BUILD_SDK_IMAGE` ile sabitleyebilir.
+Bu seçim ikilinin parçasıdır; çalışma anındaki ortam veya model değiştiremez.
+`doctor` ve dondurulmuş plan aynı kimliği göstermelidir. İmajın seçilen dilin
+SDK yollarını sağlaması gerekir; imajı seçmek o dilin çalıştığını kanıtlamaz.
+
 ## Bir deney çalıştırmak
 
 Özel planı, sağlayıcı ayarlarını, beklenen cevapları ve çıktı klasörünü
@@ -71,8 +77,9 @@ tarafında sabitlendiğine dair kanıt oluşturmazlar.
 | `repository_index_cache` | `repository_index_cache_off` | Görevler arası kalıcı indeks önbelleğini ayırır. İndeksli arama korunur. |
 | `project_memory` | `project_memory_off` | Proje belleği araçlarını ayırır. Yarar ölçümü için yetkili, kaynakla eşleşen önceki bellek gerekir. |
 | `adaptive_replanning` | `adaptive_replanning_off` | Modelin plan önerisi aracını ayırır. Seri uzman sırası ve korumalı QA uygulanır. |
+| `agent_strategy` | `agent_strategy_off` | Aynı onaylı tek yazıcıyı seri uzman zinciriyle karşılaştırır. Özel host QA, kaynak, oracle ve toplam bütçe aynıdır; yalnız korunan program tariflerinde kullanılır. |
 | `tool_profile` | Seçilen araç profili | İki etkili araç profilini aynı modelle karşılaştırır. |
-| `model_routing` | Birincil model | Aynı birincil ayarla alternatif model havuzunun etkisini ölçer. |
+| `model_routing` | Birincil model | Aynı ana modelle tek bir ek model içeren `model_pool` ve o kimliğe bağlı `fusion_worker` çiftini ölçer. |
 | `runtime_revision` | Ayrı, sabit ikili dosya | Birden çok değişiklik içerebilen iki sürümü karşılaştırır. İki ikili de Lab ölçüm sözleşmesini destekler. |
 
 Yalnız tek bir eksen değişebilir. `full` kod değerlendirmesi en az 50 küçük,

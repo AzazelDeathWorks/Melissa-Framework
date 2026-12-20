@@ -186,9 +186,31 @@ Mevcut ayar dosyasındaki model havuzun ilk üyesidir. İsteğe bağlı
 eklenebilir. Her `settings` nesnesi, iç içe havuz alanı olmadan, ana
 [ayar örneğindeki](../examples/cli/settings.template.json) tam model
 alanlarını kullanır. Model kimliği, protokol, fiyat, bağlam kapasitesi ve
-anahtar referansı her üye için ayrı tanımlanır. `config show` ve görev
-onayından önceki plan, havuzu anahtar referanslarını göstermeden listeler.
-Eski tek model ayarları çalışmaya devam eder.
+anahtar referansı her üye için ayrı tanımlanır. `config show` tüm
+bağlantıları, görev planı yalnızca çağrı izni bulunan modelleri gösterir.
+Normal modda **cli-selected** bütün rollerde tek yetkili modeldir. Havuz
+kaydetmek diğer sağlayıcılara görev veya harcama yetkisi vermez.
+
+### Fusion
+
+Yerel GUI'de Ayarlar içinden önce planlayanı seç. Fusion kartında uygulayan
+modeli seçip çifti onayla. Normal seçeneğini onaylamak ikinci modeli devreden
+çıkarır. API önerisi için anahtarı bu cihazda kayıtlı HTTPS sağlayıcılarını
+açıkça işaretle. Seçtiğin planlayıcı sabit kalır. Uygulayıcı önerisi,
+girdi ve çıktı adedi eşit kabul edildiğinde en düşük kayıtlı fiyatı öne
+çıkarır. Fiyatı belirsiz kayıtlar en sona gelir. Öneri sunucuda ayar
+değiştirmez ve model çağrısı yapmaz. Bu hesap gerçek bir fatura tahmini
+sayılmaz.
+
+Ayar dosyasında kullanmak için `model_pool` içindeki bir kaydın kimliğini
+ana nesnedeki `"fusion_worker": "ikinci"` alanına yaz. Uygulamada yalnız o
+kayıt, plan ve incelemede ana model seçilir. Sohbet ana modelde kalır.
+Bir görevde ikinci modelin dosya bağlamını alabileceğini onaydan önce
+görev planından incele. Anahtarlar planın içinde bulunmaz.
+
+Havuzlu eski görevlerin yetki kapsamı değiştiğinden eski özetleri yeni
+onay yerine geçmez. Yeni bir planı inceleyip onaylamak gerekir. Tek modelli
+eski ayarlarda kayıt özeti korunur.
 
 Her üyede `tool_profile` olarak `precision`, `terminal` veya `hybrid`
 seçilebilir. Varsayılan `precision`, kaynak gezintisi, kesin patch ve
@@ -201,10 +223,10 @@ göre süzülür. Saklı veya kapsam dışı çağrılar yürütülmez.
 
 `measurements` nesnesinde isteğe bağlı `task_success_ppm` ve
 `p95_latency_ms` verilebilir. Ölçüm yoksa değer bilinmiyor kalır.
-Basit işlerde maliyet ve gecikme, karmaşık iş ve incelemelerde ölçülmüş
-kalite öne çıkar. Havuz seçiminde görünen ilk bağlamın UTF-8 boyutu ve
-tam bağlam üzerinden hesaplanan maliyet üst sınırı kullanılır. Gateway,
-gönderilen isteği ve kalan bütçeyi ayrıca doğrular.
+Bu ölçümler model seçimini değiştirmez. Fusion için atanmış model
+kapsam, kapasite veya bütçe sınavını geçemezse iş durur. Daha ucuz bir
+modele kendiliğinden geçiş yapılmaz. Gateway, gönderilen isteği ve kalan
+bütçeyi ayrıca doğrular.
 
 Seçilen model, onaylı ayarlar ve uzman oturumuyla kaydedilir. Aynı oturum
 devam ederken seçim değişmez. Yeni uzman kendi model oturumunu açar;

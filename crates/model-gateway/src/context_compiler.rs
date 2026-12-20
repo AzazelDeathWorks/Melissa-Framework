@@ -68,6 +68,50 @@ fn store_error(_: StoreError) -> GatewayError {
         "context archive authentication/publication failed",
     )
 }
+// The evidence reader records delivery before the next provider dispatch.
+// Preserve these exact pages until a subsequent assistant response proves that
+// there was a dispatch opportunity. Older pages may then be archived normally.
+fn pending_review_pages(messages: &[Message]) -> std::collections::BTreeSet<String> {
+    let calls: std::collections::BTreeSet<_> = messages
+        .iter()
+        .rev()
+        .find_map(|message| {
+            if let Message::Assistant { response } = message {
+                Some(
+                    response
+                        .calls
+                        .iter()
+                        .filter(|call| call.name == "task_evidence_read")
+                        .map(|call| call.id.clone())
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    messages
+        .iter()
+        .filter_map(|message| {
+            let Message::ToolResult {
+                call_id,
+                content,
+                is_error: false,
+            } = message
+            else {
+                return None;
+            };
+            // The host labels optional pages explicitly. Legacy observations without
+            // this label remain protected because they may already have a receipt.
+            (calls.contains(call_id)
+                && serde_json::from_str::<serde_json::Value>(content)
+                    .ok()
+                    .and_then(|value| value["required_review_evidence"].as_bool())
+                    != Some(false))
+            .then(|| call_id.clone())
+        })
+        .collect()
+}
 pub fn history_prefix(run: &str) -> String {
     format!("context-history:{run}:")
 }
@@ -199,6 +243,15 @@ fn archive_schema(scope: Option<&str>) -> String {
         },
     )
 }
+fn observation(run: &str, call: &str, content: &str) -> ArchivedObservation {
+    let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
+    ArchivedObservation {
+        call_id: call.into(),
+        artifact_ref: format!("{}{hash}", history_prefix(run)),
+        source_digest: format!("blake3:{hash}"),
+        original_bytes: content.len(),
+    }
+}
 fn archive(
     store: &mut LocalStore,
     task: &str,
@@ -207,13 +260,13 @@ fn archive(
     content: &str,
     source_scope: Option<&str>,
 ) -> Result<ArchivedObservation> {
-    let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
-    let id = format!("{}{hash}", history_prefix(run));
-    match store.artifact_metadata(task, &id) {
+    let record = observation(run, call, content);
+    let id = &record.artifact_ref;
+    match store.artifact_metadata(task, id) {
         Ok(meta) => {
             if meta.logical_type != "context.archived-observation"
                 || meta.schema_version != archive_schema(source_scope)
-                || store.get_artifact(task, &id).map_err(store_error)? != content.as_bytes()
+                || store.get_artifact(task, id).map_err(store_error)? != content.as_bytes()
             {
                 return Err(failure("context archive collision"));
             }
@@ -236,12 +289,7 @@ fn archive(
         }
         Err(e) => return Err(store_error(e)),
     }
-    Ok(ArchivedObservation {
-        call_id: call.into(),
-        artifact_ref: id,
-        source_digest: format!("blake3:{hash}"),
-        original_bytes: content.len(),
-    })
+    Ok(record)
 }
 impl ContextCompiler {
     fn prepare(
@@ -401,6 +449,7 @@ impl ContextCompiler {
             );
         } else {
             let call_names = call_names(&request.messages);
+            let pending_review_pages = pending_review_pages(&request.messages);
             let hot = request.messages.len().saturating_sub(policy.hot_messages);
             let cold = request.messages.len().saturating_sub(policy.warm_messages);
             let mut latest = std::collections::BTreeMap::new();
@@ -416,6 +465,9 @@ impl ContextCompiler {
                 else {
                     continue;
                 };
+                if pending_review_pages.contains(call_id) {
+                    continue;
+                }
                 if call_names.get(call_id).is_some_and(|n| n == "history_read") && i >= hot {
                     continue;
                 }
@@ -752,6 +804,7 @@ impl ContextCompiler {
             return (messages.to_vec(), vec![]);
         }
         let mut records = Vec::new();
+        let pending_review_pages = pending_review_pages(messages);
         let working = messages
             .iter()
             .enumerate()
@@ -762,6 +815,7 @@ impl ContextCompiler {
                     is_error,
                 } = message
                     && i < messages.len().saturating_sub(8)
+                    && !pending_review_pages.contains(call_id)
                     && let Some(record) =
                         self.archived
                             .get(&(task.into(), run.into(), call_id.clone()))
@@ -800,18 +854,12 @@ impl ContextCompiler {
         let started = std::time::Instant::now();
         let mut intelligence = self.prepare(request, endpoint, store, task, run, &mut archived)?;
         request.validate_structure()?;
+        let pending_review_pages = pending_review_pages(&request.messages);
         let has_images = request
             .messages
             .iter()
             .any(|m| matches!(m, Message::UserImages { .. } | Message::ToolImages { .. }));
         let can_archive = request.tools.iter().any(|t| t.name == "history_read");
-        let protected_start =
-            request
-                .messages
-                .len()
-                .saturating_sub(self.intelligence.as_ref().map_or(8, |p| {
-                    p.hot_messages + usize::from(self.turn_state.is_some())
-                }));
         let has_opaque = request.messages.iter().any(
             |m| matches!(m, Message::Assistant { response } if !response.continuation.is_empty()),
         );
@@ -826,13 +874,12 @@ impl ContextCompiler {
             .saturating_sub(transport.request_limits().max_history_bytes as u64);
         while excess > 0 {
             let candidate = if can_archive {
-                capacity_candidate(&request.messages, scanned, protected_start)
+                capacity_candidate(&request.messages, scanned, &pending_review_pages, run)
             } else {
                 None
             };
-            let Some(i) = candidate else {
-                // The conservative per-replacement saving can understate the
-                // actual saving. Recount before rejecting a now-fitting view.
+            let Some((i, saved_bytes)) = candidate else {
+                // Recount the modified request before rejecting its envelope.
                 let mut remaining = ByteCount(0);
                 serde_json::to_writer(&mut remaining, &request)
                     .map_err(|_| failure("history byte recount"))?;
@@ -857,12 +904,7 @@ impl ContextCompiler {
                     self.source_scope.as_deref(),
                 )?;
                 let replacement = placeholder(&record);
-                excess = excess.saturating_sub(
-                    content
-                        .len()
-                        .saturating_sub(replacement.len().saturating_mul(2).saturating_add(256))
-                        as u64,
-                );
+                excess = excess.saturating_sub(saved_bytes);
                 *content = replacement;
                 self.archived
                     .insert((task.into(), run.into(), call_id.clone()), record.clone());
@@ -983,11 +1025,11 @@ impl ContextCompiler {
             let batch_start = scanned;
             while debt > 0 {
                 let candidate = if can_archive {
-                    capacity_candidate(&request.messages, scanned, protected_start)
+                    capacity_candidate(&request.messages, scanned, &pending_review_pages, run)
                 } else {
                     None
                 };
-                let Some(i) = candidate else {
+                let Some((i, saved_bytes)) = candidate else {
                     if scanned > batch_start {
                         break;
                     }
@@ -1009,12 +1051,7 @@ impl ContextCompiler {
                         self.source_scope.as_deref(),
                     )?;
                     let replacement = placeholder(&record);
-                    debt = debt.saturating_sub(
-                        content
-                            .len()
-                            .saturating_sub(replacement.len().saturating_mul(2).saturating_add(256))
-                            as u64,
-                    );
+                    debt = debt.saturating_sub(saved_bytes);
                     *content = replacement;
                     self.archived
                         .insert((task.into(), run.into(), call_id.clone()), record.clone());
@@ -1030,16 +1067,38 @@ impl ContextCompiler {
     }
 }
 // Keep the recent window intact when possible. Under actual envelope pressure,
-// bulky recent tool output is preferable to dropping the whole next turn.
+// archive any observation whose encoded archive link is smaller. A fixed size
+// floor strands many individually small diagnostics; long scoped archive IDs
+// can also make archiving unprofitable even for a relatively large observation.
+// Scan oldest first; full, authenticated observations remain available to page.
 // User instructions, assistant continuations and tool pair identities stay whole.
-fn capacity_candidate(messages: &[Message], start: usize, protected_start: usize) -> Option<usize> {
-    (start..messages.len()).find(|&index| {
-        let threshold = if index < protected_start {
-            2048
-        } else {
-            16 * 1024
+fn capacity_candidate(
+    messages: &[Message],
+    start: usize,
+    pending_review_pages: &std::collections::BTreeSet<String>,
+    run: &str,
+) -> Option<(usize, u64)> {
+    (start..messages.len()).find_map(|index| {
+        let Message::ToolResult {
+            call_id, content, ..
+        } = &messages[index]
+        else {
+            return None;
         };
-        matches!(&messages[index], Message::ToolResult { content, .. } if content.len() > threshold)
+        if pending_review_pages.contains(call_id) {
+            return None;
+        }
+        let replacement = placeholder(&observation(run, call_id, content));
+        let mut before = ByteCount(0);
+        let mut after = ByteCount(0);
+        serde_json::to_writer(&mut before, content).ok()?;
+        serde_json::to_writer(&mut after, &replacement).ok()?;
+        // All supported native encoders serialize the tool observation as one
+        // JSON string. Message framing stays fixed. Use that same byte saving
+        // for admission batching; an old heuristic can report zero here and
+        // needlessly hide every remaining small observation. Exact tokenizers
+        // still trigger a recount after each substitution above.
+        (before.0 > after.0).then(|| (index, before.0 - after.0))
     })
 }
 

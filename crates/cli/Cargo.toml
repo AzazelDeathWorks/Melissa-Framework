@@ -16,6 +16,9 @@ melissa-local-store = { path = "../local-store" }
 melissa-repository = { path = "../repository" }
 melissa-code-quality = { path = "../code-quality" }
 serde.workspace = true
+rusqlite.workspace = true
+html5ever = "=0.40.1"
+robotstxt = "=0.3.0"
 serde_json.workspace = true
 blake3.workspace = true
 getrandom.workspace = true
@@ -27,7 +30,7 @@ melissa-build-test = { path = "../build-test" }
 melissa-container-executor = { path = "../container-executor" }
 melissa-web-development = { path = "../web-development" }
 melissa-execution-broker = { path = "../execution-broker" }
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "signal"] }
 zeroize.workspace = true
 url.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Memory", "Win32_System_DataExchange"] }

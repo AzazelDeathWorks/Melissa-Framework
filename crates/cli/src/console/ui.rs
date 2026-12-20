@@ -22,7 +22,7 @@ pub(crate) struct Ui {
     pub terminal: Terminal<CrosstermBackend<io::Stdout>>,
     pub accent: Color,
     pub muted: Color,
-    pub transcript: super::transcript::Transcript,
+    pub(super) transcript: super::transcript::Transcript,
     last_draw: Option<DrawCache>,
 }
 #[derive(Clone, Copy)]

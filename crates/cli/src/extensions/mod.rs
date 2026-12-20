@@ -5,7 +5,7 @@ pub mod hooks;
 pub mod http;
 pub mod mcp;
 pub mod skills;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests;
 pub mod tools;
 use crate::{

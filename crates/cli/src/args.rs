@@ -9,7 +9,7 @@ use std::{
     ffi::OsString,
     path::PathBuf,
 };
-pub const HELP: &str = "Melissa CLI\n\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
+pub const HELP: &str = "Melissa CLI\n\n  melissa local-server --server PATH --model PATH --alias NAME --port PORT --context TOKENS --idle-seconds SECONDS --kind chat|qwen3|bge_m3\n  melissa [--home PATH] [--json] init\n  melissa [--home PATH] [--json] profiles\n  melissa [--home PATH] --json agents [--stdin] --workspace PATH\n  melissa [--home PATH] --json library [--stdin] --workspace PATH\n  melissa [--home PATH] [--json] task new --workspace PATH --goal TEXT [--profile ID] [--exclude PREFIX]...\n  melissa [--home PATH] [--json] task list\n  melissa [--home PATH] [--json] task show|diff|events|cancel ID\n  melissa [--home PATH] [--json] task approve ID --request REQUEST_ID --digest DIGEST\n  melissa [--home PATH] [--json] task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nTarifsiz görev yalnız incelemedir. Tarif ve kaynak bağlı onay sonrası task run model/izole worker çalıştırabilir.\nBaşlamak için melissa yaz.\n";
 pub const EXECUTION_HELP: &str = "\nYürütme ve kontrol:\n  melissa doctor\n  melissa config import PATH | config show\n  melissa task new --workspace PATH --goal TEXT --recipe PRIVATE_RECIPE.json\n  melissa task plan|progress|logs|history ID\n  melissa task run ID | task resume ID\n  melissa task pause ID | task cancel ID\n  melissa task wait ID --timeout-ms 30000\n  melissa task diff ID --content\n  melissa task delivery ID [--out NEW_DIRECTORY]\n\nTarifsiz görev yalnız incelemedir. Tarifli görevde tam kaynak/ayar/kapsam onayı sonrası run ücretli model ve izole worker başlatabilir. Pause güvenli checkpoint bekler; iptal isteği durmuş süreç kanıtı değildir. Oturum ve otomasyon aynı kaynak/onay kurallarını kullanır.\n";
 #[derive(Debug)]
 pub struct Options {
@@ -20,6 +20,15 @@ pub struct Options {
 pub const DOMAIN_HELP: &str = "\nWeb/API/veritabanı (v2 özel tarif):\n  melissa task preview ID [--out NEW_DIRECTORY]\n  melissa task evidence ID [--artifact ARTIFACT_ID --out NEW_FILE]\n\nYerel tarayıcı/API/SQLite/PostgreSQL akışları sabit image üzerinde çalışır. Public development ve private final testleri ayrıdır. Preview kaynağa bağlı PNG ihracıdır; kalıcı web sunucusu açmaz.\n";
 #[derive(Debug)]
 pub enum Command {
+    LocalServer(LocalServer),
+    Library {
+        workspace: PathBuf,
+        stdin: bool,
+    },
+    Agents {
+        workspace: PathBuf,
+        stdin: bool,
+    },
     UiRequest {
         workspace: PathBuf,
         request: String,
@@ -97,6 +106,11 @@ pub enum Command {
     Session {
         workspace: Option<PathBuf>,
     },
+    Gui {
+        workspace: Option<PathBuf>,
+        port: Option<u16>,
+        open: bool,
+    },
     Init,
     Profiles,
     Doctor,
@@ -162,6 +176,16 @@ pub enum Command {
         out: Option<PathBuf>,
     },
 }
+#[derive(Debug)]
+pub struct LocalServer {
+    pub(crate) server: PathBuf,
+    pub(crate) model: PathBuf,
+    pub(crate) alias: String,
+    pub(crate) port: u16,
+    pub(crate) context: u16,
+    pub(crate) idle: u16,
+    pub(crate) kind: String,
+}
 fn text(v: OsString) -> Result<String> {
     v.into_string()
         .map_err(|_| Error::Usage("Metin ve kimlikler geçerli Unicode olmalı."))
@@ -219,6 +243,69 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
         "--help" | "-h" | "help" => Command::Help,
         "--help-all" => Command::HelpAll,
         "--version" => Command::Version,
+        "local-server" => {
+            if json || home.is_some() {
+                return Err(Error::Usage(
+                    "Yerel sunucuyu --home veya --json olmadan ayrı terminalde başlat.",
+                ));
+            }
+            let mut f = flags(
+                &mut a,
+                &[
+                    "--server",
+                    "--model",
+                    "--alias",
+                    "--port",
+                    "--context",
+                    "--idle-seconds",
+                    "--kind",
+                ],
+            )?;
+            let number = |v: OsString| {
+                text(v)?.parse::<u16>().map_err(|_| {
+                    Error::Usage("Geçerli bağlantı noktası, bağlam ve uyku süresi gir.")
+                })
+            };
+            let spec = LocalServer {
+                server: required(&mut f, "--server")?.into(),
+                model: required(&mut f, "--model")?.into(),
+                alias: text(required(&mut f, "--alias")?)?,
+                port: number(required(&mut f, "--port")?)?,
+                context: number(required(&mut f, "--context")?)?,
+                idle: number(required(&mut f, "--idle-seconds")?)?,
+                kind: text(required(&mut f, "--kind")?)?,
+            };
+            spec.validate()?;
+            Command::LocalServer(spec)
+        }
+        "library" => {
+            if !json {
+                return Err(Error::Usage("Arşivde --json gerekli."));
+            }
+            let stdin = a.peek().is_some_and(|v| v == "--stdin");
+            if stdin {
+                a.next();
+            }
+            let mut f = flags(&mut a, &["--workspace"])?;
+            Command::Library {
+                workspace: required(&mut f, "--workspace")?.into(),
+                stdin,
+            }
+        }
+        "agents" => {
+            if !json {
+                return Err(Error::Usage("Ajan komutunda --json gerekli."));
+            }
+            let stdin = a.peek().is_some_and(|v| v == "--stdin");
+            if stdin {
+                a.next();
+            }
+            let mut f = flags(&mut a, &["--workspace"])?;
+            Command::Agents {
+                workspace: required(&mut f, "--workspace")?.into(),
+                stdin,
+            }
+        }
         "ui" => {
             let mut f = flags(&mut a, &["--workspace", "--request-json"])?;
             Command::UiRequest {
@@ -233,6 +320,50 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
             let mut f = flags(&mut a, &["--workspace"])?;
             Command::Session {
                 workspace: f.remove("--workspace").map(PathBuf::from),
+            }
+        }
+        "gui" => {
+            if json {
+                return Err(Error::Usage("GUI modu --json ile kullanılamaz."));
+            }
+            let mut workspace = None;
+            let mut port = None;
+            let mut open = true;
+            let mut seen = BTreeSet::new();
+            while let Some(flag) = a.next() {
+                let flag = text(flag)?;
+                match flag.as_str() {
+                    "--workspace" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        workspace = Some(PathBuf::from(
+                            a.next().ok_or(Error::Usage("--workspace değeri eksik."))?,
+                        ));
+                    }
+                    "--port" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        let raw = text(a.next().ok_or(Error::Usage("--port değeri eksik."))?)?;
+                        let parsed = raw.parse::<u16>().map_err(|_| {
+                            Error::Usage("--port geçerli bir port (0-65535) olmalı.")
+                        })?;
+                        port = Some(parsed);
+                    }
+                    "--no-open" => {
+                        if !seen.insert(flag) {
+                            return Err(Error::Usage("Aynı seçenek tekrar verilemez."));
+                        }
+                        open = false;
+                    }
+                    _ => return Err(Error::Usage("Bilinmeyen gui seçeneği.")),
+                }
+            }
+            Command::Gui {
+                workspace,
+                port,
+                open,
             }
         }
         "init" => Command::Init,
@@ -582,14 +713,29 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
                         recipe: required(&mut f, "--recipe")?.into(),
                     }
                 }
-                "continuity" | "checkpoints" | "checkpoint" | "changes" | "undo-preview"
-                | "undo" | "adopt-preview" | "adopt-source" => {
+                "continuity"
+                | "checkpoints"
+                | "checkpoint"
+                | "changes"
+                | "undo-preview"
+                | "undo"
+                | "adopt-preview"
+                | "adopt-source"
+                | "stage-status"
+                | "stage-preview"
+                | "stage-apply"
+                | "stage-undo-preview"
+                | "stage-undo"
+                | "stage-cleanup-preview"
+                | "stage-cleanup" => {
                     let id = text(a.next().ok_or(Error::Usage("Görev kimliği gerekli."))?)?;
                     let allowed: &[&str] = match action.as_str() {
                         "checkpoint" => &["--label"],
                         "undo-preview" => &["--request-json"],
                         "undo" => &["--request-json", "--digest"],
-                        "adopt-source" => &["--digest"],
+                        "adopt-source" | "stage-apply" | "stage-undo" | "stage-cleanup" => {
+                            &["--digest"]
+                        }
                         _ => &[],
                     };
                     let mut f = flags(&mut a, allowed)?;
@@ -597,7 +743,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
                     let digest = f.remove("--digest").map(text).transpose()?;
                     let label = f.remove("--label").map(text).transpose()?;
                     if (["undo-preview", "undo"].contains(&action.as_str()) && request.is_none())
-                        || (["undo", "adopt-source"].contains(&action.as_str()) && digest.is_none())
+                        || ([
+                            "undo",
+                            "adopt-source",
+                            "stage-apply",
+                            "stage-undo",
+                            "stage-cleanup",
+                        ]
+                        .contains(&action.as_str())
+                            && digest.is_none())
                         || (action == "checkpoint" && label.is_none())
                     {
                         return Err(Error::Usage(
@@ -772,6 +926,6 @@ pub const VERIFICATION_HELP: &str = "\nProje doğrulama (model/API çağırmaz):
 
 pub const SERVICES_HELP: &str = "\nProje servisleri (model sağlayıcısını çağırmaz):\n  /services [JSON_DOSYASI]  Yeni görevler için servis tercihi\n  melissa --json services configure --workspace PATH --path JSON\n  melissa --json services show --workspace PATH\n  melissa --json services session TASK\n  melissa --json services run TASK --request-json JSON_OPERATION\n  Belgeler: docs/SERVICES_TR.md ve docs/FRONTEND_VERIFY_TR.md. Browser ayarında session canlı preview_ready URL verir. Oturum foreground; JSON komut veya /close, EOF.\n  services baseline-accept TASK --request-json JSON_ACCEPT: yalnız operatörün incelediği checkpoint PNG ve tam review_digest; oturum kapalı olmalı.\n";
 
-pub const CONTINUITY_HELP: &str = "\nUzun görev, checkpoint ve geri alma (model çağırmaz):\n  melissa --json task continuity|checkpoints|changes ID\n  melissa --json task checkpoint ID --label TEXT\n  melissa --json task undo-preview ID --request-json JSON_SELECTION\n  melissa --json task undo ID --request-json JSON_SELECTION --digest REVIEW_DIGEST\n  melissa --json task adopt-preview ID\n  melissa --json task adopt-source ID --digest REVIEW_DIGEST\n  task resume yalnız özgün güvenli kaynak/harcama sınırından devam eder. Değişmiş kaynağı açık inceleme fresh uzman koşularına bağlar. Belgeler: docs/CONTINUITY_TR.md\n";
+pub const CONTINUITY_HELP: &str = "\nUzun görev, checkpoint ve geri alma (model çağırmaz):\n  melissa --json task stage-status|stage-preview|stage-undo-preview|stage-cleanup-preview ID\n  melissa --json task stage-apply|stage-undo|stage-cleanup ID --digest REVIEW_DIGEST\n  melissa --json task continuity|checkpoints|changes ID\n  melissa --json task checkpoint ID --label TEXT\n  melissa --json task undo-preview ID --request-json JSON_SELECTION\n  melissa --json task undo ID --request-json JSON_SELECTION --digest REVIEW_DIGEST\n  melissa --json task adopt-preview ID\n  melissa --json task adopt-source ID --digest REVIEW_DIGEST\n  task resume yalnız özgün güvenli kaynak/harcama sınırından devam eder. Değişmiş kaynağı açık inceleme fresh uzman koşularına bağlar. Belgeler: docs/CONTINUITY_TR.md\n";
 
 pub const OBSERVABILITY_HELP: &str = "\nTanılama ve güvenli bakım (model çağırmaz):\n  melissa --json observe diagnose TASK\n  melissa --json observe support TASK --out NEW_DIRECTORY\n  melissa --json observe otlp TASK [--out NEW_JSON] [--endpoint http://127.0.0.1:4318/v1/traces]\n  melissa --json maintenance disk|retention-preview TASK\n  melissa --json maintenance keygen --out NEW_PRIVATE_KEY_FILE\n  melissa --json maintenance backup TASK --out NEW_ARCHIVE_DIR --key-file PRIVATE_KEY_FILE\n  melissa --json maintenance restore --from ARCHIVE_DIR --out NEW_HOME --key-file PRIVATE_KEY_FILE\n  Temizleme yalnız önizleme; yedek yeni home'a kanıt olarak döner, otomatik resume yok. docs/OBSERVABILITY_TR.md\n";
